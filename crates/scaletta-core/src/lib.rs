@@ -18,6 +18,7 @@ mod id;
 mod login;
 mod model;
 mod notify;
+mod time;
 mod token;
 
 pub use auth::{ACCOUNTS_URL, Authenticator, SCOPE_RECENTLY_PLAYED, SCOPES};
@@ -32,6 +33,9 @@ pub use error::{Error, Result};
 pub use files::write_atomic;
 pub use id::spotify_id;
 pub use login::login;
-pub use model::{Episode, Item, Play, Show, TimeRange, Track};
+pub use model::{Episode, Item, Play, Playlist, Show, TimeRange, Track};
 pub use notify::{Notifier, NotifyConfig, TelegramConfig};
+pub use time::{
+    DAY_MS, YearMonth, civil_from_days, days_from_civil, month_start_ms, parse_timestamp_ms,
+};
 pub use token::{AppToken, LOGIN_LIFETIME_SECS, TokenStore, UserToken, unix_now};

@@ -12,6 +12,7 @@ publish.workspace = true
 scaletta-core.workspace = true
 scaletta-dailydrive.workspace = true
 scaletta-history.workspace = true
+scaletta-playlists.workspace = true
 
 anyhow.workspace = true
 clap.workspace = true
