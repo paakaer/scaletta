@@ -16,6 +16,7 @@ publish = false
 scaletta-core = { path = "crates/scaletta-core" }
 scaletta-dailydrive = { path = "crates/scaletta-dailydrive" }
 scaletta-history = { path = "crates/scaletta-history" }
+scaletta-playlists = { path = "crates/scaletta-playlists" }
 
 anyhow = "1"
 base64 = "0.23"

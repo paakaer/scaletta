@@ -1243,6 +1243,7 @@ dependencies = [
  "scaletta-core",
  "scaletta-dailydrive",
  "scaletta-history",
+ "scaletta-playlists",
  "serde",
  "serde_json",
  "tempfile",
@@ -1287,6 +1288,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "scaletta-playlists"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "scaletta-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]

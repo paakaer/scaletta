@@ -32,6 +32,14 @@ pub struct Play {
     pub duration_ms: u64,
 }
 
+/// A playlist, as much of it as scaletta needs to know.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Playlist {
+    /// The part of the Spotify link after `/playlist/`.
+    pub id: String,
+    pub name: String,
+}
+
 /// A podcast.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Show {

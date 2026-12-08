@@ -14,9 +14,7 @@
 mod error;
 mod period;
 mod store;
-mod time;
 
 pub use error::{Error, Result};
 pub use period::Period;
 pub use store::{Ranked, Store, StoredPlay, Summary};
-pub use time::parse_timestamp_ms;

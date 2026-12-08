@@ -19,6 +19,9 @@ This is an independent project and is not affiliated with Spotify.
 - **Listening history.** Spotify shows only the last 50 tracks you played. scaletta
   records them on a schedule and keeps them all, so you can ask for your top tracks and
   artists of any month or year, whenever you like.
+- **Rediscover.** A playlist of all-time favourites you have stopped playing.
+- **Time capsule.** Each month's most played tracks, saved to a playlist of their own,
+  so that a year from now you can hear what that month sounded like.
 - **Alerts.** A message on your phone when a scheduled run fails or the login is about
   to expire, so a problem on a server does not go unnoticed.
 - **Lookups.** List a show's episodes, search for tracks, see your most played tracks,
@@ -32,13 +35,15 @@ More is planned; see [Roadmap](#roadmap).
 2. [Connect it to Spotify](#connect-it-to-spotify)
 3. [Daily Drive](#daily-drive)
 4. [Listening history](#listening-history)
-5. [Run it on a server](#run-it-on-a-server)
-6. [Alerts](#alerts)
-7. [Commands](#commands)
-8. [Where things are kept](#where-things-are-kept)
-9. [If something fails](#if-something-fails)
-10. [Roadmap](#roadmap)
-11. [Development](#development)
+5. [Rediscover](#rediscover)
+6. [Time capsule](#time-capsule)
+7. [Run it on a server](#run-it-on-a-server)
+8. [Alerts](#alerts)
+9. [Commands](#commands)
+10. [Where things are kept](#where-things-are-kept)
+11. [If something fails](#if-something-fails)
+12. [Roadmap](#roadmap)
+13. [Development](#development)
 
 ## Install
 
@@ -311,6 +316,73 @@ Things to know:
 - **It is one file.** The history is `history.db` in scaletta's folder, an SQLite
   database that any SQLite tool can open. Copy that file to back the history up.
 
+## Rediscover
+
+Fills a playlist with favourites you have stopped playing: tracks among your all-time
+most played that are missing from what you play these days.
+
+Create an empty playlist in Spotify and name it in `config.toml`:
+
+```toml
+[rediscover]
+playlist = "https://open.spotify.com/playlist/your-playlist-id"
+```
+
+```bash
+scaletta rediscover run --dry-run
+```
+
+```bash
+scaletta rediscover run
+```
+
+| Setting | What it does | Default |
+|---|---|---|
+| `playlist` | The playlist to fill. **Its contents are replaced on every run.** | required |
+| `songs` | How many songs. | `30` |
+| `missing_from` | A favourite is forgotten when it is absent from your top tracks of this range: `short` (about 4 weeks) or `medium` (about 6 months). | `medium` |
+| `quiet_days` | With a listening history, also leave out anything played in the last this many days. `0` turns it off. | `90` |
+| `shuffle` | Pick among the forgotten at random, so each run differs. When off, the highest ranked are taken. | `true` |
+
+It compares your 100 all-time top tracks with your 100 current ones. If you record
+your [listening history](#listening-history), it is used as well, which catches tracks
+you played recently without their reaching your top 100. When nothing is forgotten,
+the playlist is left alone.
+
+## Time capsule
+
+Saves the tracks you played most over the last four weeks to a new playlist named
+after the month, such as `Top tracks 2026-11`. Run on the 1st of every month, it
+leaves one playlist per month behind.
+
+```bash
+scaletta capsule run --dry-run
+```
+
+```bash
+scaletta capsule run
+```
+
+It needs no settings. To change the defaults:
+
+```toml
+[capsule]
+songs = 30
+name = "Top tracks {month}"
+public = false
+```
+
+Things to know:
+
+- **Named after last month.** Run on the 1st, the last four weeks are the month that
+  just ended, so that is the name the playlist gets. `--month 2026-11` chooses another
+  name; it does not change which tracks are saved.
+- **Safe to repeat.** scaletta remembers which playlist it made for which month, in
+  `capsules.json`. Running it again for the same month updates that playlist instead of
+  creating a second one.
+- **"Most played" is Spotify's own measure** of your last four weeks or so, not an
+  exact count for the calendar month.
+
 ## Run it on a server
 
 scaletta is a single file that starts, does its work and exits. It needs no container
@@ -318,14 +390,19 @@ and no service: the system's scheduler runs it.
 
 On Linux, `crontab -e` opens your schedule. These lines choose new songs every morning
 at 04:00, look for newer episodes at five past every hour, record what you played at
-35 past every hour, and check the login every morning at 09:00:
+35 past every hour, and check the login every morning at 09:00. The last two refresh
+the forgotten favourites every Monday and save the time capsule on the 1st:
 
 ```text
 0 4 * * * /usr/local/bin/scaletta --notify dailydrive run >> $HOME/scaletta.log 2>&1
 5 * * * * /usr/local/bin/scaletta --notify dailydrive run --podcasts-only >> $HOME/scaletta.log 2>&1
 35 * * * * /usr/local/bin/scaletta --notify history sync >> $HOME/scaletta.log 2>&1
 0 9 * * * /usr/local/bin/scaletta --notify auth status --fail-within 7 >> $HOME/scaletta.log 2>&1
+20 4 * * 1 /usr/local/bin/scaletta --notify rediscover run >> $HOME/scaletta.log 2>&1
+40 4 1 * * /usr/local/bin/scaletta --notify capsule run >> $HOME/scaletta.log 2>&1
 ```
+
+Leave out the lines for features you do not use.
 
 `--notify` sends you a message when the command fails; set it up under
 [Alerts](#alerts) first, or leave the option out.
@@ -412,6 +489,10 @@ Every command explains itself with `--help`.
 | `scaletta spotify search <query>` | Searches for tracks. | No |
 | `scaletta spotify top-tracks` | Lists your most played tracks. | No |
 | `scaletta spotify playlist <playlist>` | Lists the songs in a playlist. | No |
+| `scaletta rediscover run` | Fills a playlist with forgotten favourites. | **Yes** |
+| `scaletta rediscover run --dry-run` | Shows the forgotten favourites it found. | No |
+| `scaletta capsule run` | Saves last month's top tracks to their own playlist. | **Yes**: creates or updates a playlist |
+| `scaletta capsule run --dry-run` | Shows what it would save. | No |
 | `scaletta history sync` | Records the tracks you played last. | No |
 | `scaletta history stats` | Shows totals, top tracks and top artists for a period. | No |
 | `scaletta history recent` | Lists the latest plays on record. | No |
@@ -437,6 +518,7 @@ Set the environment variable `SCALETTA_DIR` to use a different one.
 | `token.json` | The Spotify login. Readable only by you. | `scaletta auth login` |
 | `dailydrive-state.json` | What the last Daily Drive run put in the playlist. | `scaletta dailydrive run` |
 | `history.db` | Every play recorded so far. Readable only by you. | `scaletta history sync` |
+| `capsules.json` | Which playlist holds which month's time capsule. | `scaletta capsule run` |
 | `last-alert.json` | The last alert sent, so it is not repeated at once. | `--notify` |
 
 Treat the first two like passwords.
@@ -449,6 +531,7 @@ Treat the first two like passwords.
 | `not logged in to Spotify` | Run `scaletta auth login`. |
 | `the Spotify login has expired or was revoked` | Run `scaletta auth login` again. |
 | `Daily Drive is not set up yet` | Add a `[dailydrive]` section to `config.toml`. |
+| `Rediscover is not set up yet` | Add a `[rediscover]` section naming a playlist. |
 | `this login does not include the permission ...` | The login is older than the feature. Run `scaletta auth login` again. |
 | `no notification channel is set up` | Add a `[notify]` section; see [Alerts](#alerts). |
 | `could not send the notification through ...` | Check the topic address or the bot token and chat ID, then run `scaletta notify test`. |
@@ -458,12 +541,15 @@ Treat the first two like passwords.
 
 ## Roadmap
 
-Planned, roughly in this order:
+Ideas, not promises:
 
-- **Forgotten favourites**: a playlist of all-time favourites you have not played
-  lately.
-- **Monthly time capsule**: each month's most played tracks saved to their own
-  playlist.
+- **Time capsule from the listening history**: the exact top tracks of a calendar
+  month, counted from your own record instead of Spotify's rolling four weeks.
+- **No repeats in Daily Drive**: remember the songs used in the last days and skip
+  them.
+- **Several Daily Drive playlists**, each with its own shows, music and pattern.
+- **Local time** in the listening history, instead of UTC.
+- **Backup and restore** of playlists and liked songs.
 
 ## Development
 
@@ -475,6 +561,7 @@ The repository is a Cargo workspace.
 | `crates/scaletta-core` | Shared pieces: data model, configuration, Spotify login and API client. |
 | `crates/scaletta-dailydrive` | Daily Drive. |
 | `crates/scaletta-history` | Listening history: the database and the statistics. |
+| `crates/scaletta-playlists` | Small playlist builders: Rediscover and the time capsule. |
 
 ```bash
 cargo build

@@ -5,9 +5,11 @@
 //! terminal. Each group of subcommands has its own file.
 
 mod auth_cmd;
+mod capsule_cmd;
 mod dailydrive_cmd;
 mod history_cmd;
 mod notify_cmd;
+mod rediscover_cmd;
 mod session;
 mod spotify_cmd;
 
@@ -35,6 +37,10 @@ enum Command {
     #[command(subcommand)]
     Auth(auth_cmd::AuthCommand),
 
+    /// Each month's most played tracks, saved to a playlist of their own.
+    #[command(subcommand)]
+    Capsule(capsule_cmd::CapsuleCommand),
+
     /// A playlist that mixes podcast episodes with music.
     #[command(subcommand)]
     Dailydrive(dailydrive_cmd::DailydriveCommand),
@@ -46,6 +52,10 @@ enum Command {
     /// Check that notifications reach you.
     #[command(subcommand)]
     Notify(notify_cmd::NotifyCommand),
+
+    /// A playlist of all-time favourites you have stopped playing.
+    #[command(subcommand)]
+    Rediscover(rediscover_cmd::RediscoverCommand),
 
     /// Look things up on Spotify. Handy for checking IDs and the login.
     #[command(subcommand)]
@@ -75,9 +85,11 @@ fn main() -> ExitCode {
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Auth(command) => auth_cmd::run(command),
+        Command::Capsule(command) => capsule_cmd::run(command),
         Command::Dailydrive(command) => dailydrive_cmd::run(command),
         Command::History(command) => history_cmd::run(command),
         Command::Notify(command) => notify_cmd::run(command),
+        Command::Rediscover(command) => rediscover_cmd::run(command),
         Command::Spotify(command) => spotify_cmd::run(command),
     }
 }
@@ -118,6 +130,14 @@ mod tests {
         assert!(matches!(
             parse(&["history", "sync"]).unwrap().command,
             Command::History(_)
+        ));
+        assert!(matches!(
+            parse(&["rediscover", "run"]).unwrap().command,
+            Command::Rediscover(_)
+        ));
+        assert!(matches!(
+            parse(&["capsule", "run"]).unwrap().command,
+            Command::Capsule(_)
         ));
     }
 

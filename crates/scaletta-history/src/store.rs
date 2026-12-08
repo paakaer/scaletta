@@ -1,12 +1,12 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, params};
-use scaletta_core::Play;
+use scaletta_core::{Play, parse_timestamp_ms};
 
 use crate::error::{Error, Result};
 use crate::period::Period;
-use crate::time::parse_timestamp_ms;
 
 /// One row per play. A play is identified by when it happened and which
 /// track it was, so recording the same play twice changes nothing.
@@ -241,6 +241,15 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The URIs of every track played at or after `from_ms`.
+    pub fn played_since(&self, from_ms: i64) -> Result<HashSet<String>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT DISTINCT track_uri FROM plays WHERE played_at_ms >= ?1")?;
+        let rows = statement.query_map(params![from_ms], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The latest plays on record, newest first.
     pub fn recent(&self, limit: usize) -> Result<Vec<StoredPlay>> {
         let mut statement = self.connection.prepare(
@@ -299,7 +308,6 @@ fn as_limit(limit: usize) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::parse_timestamp_ms;
     use scaletta_core::Track;
 
     fn play(played_at: &str, track: &str, artists: &[&str]) -> Play {
@@ -446,6 +454,23 @@ mod tests {
         let names: Vec<(&str, u64)> = top.iter().map(|r| (r.name.as_str(), r.plays)).collect();
         // Bob is on all three December plays; Ann only on the two of "Hit".
         assert_eq!(names, [("Bob", 3), ("Ann", 2)]);
+    }
+
+    #[test]
+    fn played_since_gives_each_track_once() {
+        let store = store();
+
+        let since_december = store.played_since(at("2026-12-01T00:00:00Z")).unwrap();
+        let mut uris: Vec<&str> = since_december.iter().map(String::as_str).collect();
+        uris.sort();
+        assert_eq!(uris, ["spotify:track:Hit", "spotify:track:Other"]);
+
+        assert!(
+            store
+                .played_since(at("2027-01-01T00:00:00Z"))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

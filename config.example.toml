@@ -89,3 +89,38 @@ show = "https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1"
 
 # Genres to discover music from.
 # genres = ["indie pop", "jazz"]
+
+# ---------------------------------------------------------------------------
+# Rediscover: a playlist of all-time favourites you have stopped playing.
+# Run it with `scaletta rediscover run`; add `--dry-run` to only look.
+# ---------------------------------------------------------------------------
+
+# [rediscover]
+# The playlist to fill. Its contents are REPLACED on every run.
+# playlist = "https://open.spotify.com/playlist/another-playlist-id"
+
+# How many songs.
+# songs = 30
+
+# A favourite counts as forgotten when it is absent from your top tracks of
+# this range: "short" (about 4 weeks) or "medium" (about 6 months).
+# missing_from = "medium"
+
+# With a listening history, also leave out anything played in the last this
+# many days. 0 turns this off.
+# quiet_days = 90
+
+# Pick among the forgotten at random (true) or take the highest ranked.
+# shuffle = true
+
+# ---------------------------------------------------------------------------
+# Time capsule: each month's most played tracks in a playlist of their own.
+# Run it with `scaletta capsule run`, ideally on the 1st. It needs no
+# settings; these are the defaults.
+# ---------------------------------------------------------------------------
+
+# [capsule]
+# songs = 30
+# {month} is replaced by the month, written like 2026-11.
+# name = "Top tracks {month}"
+# public = false

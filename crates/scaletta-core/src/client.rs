@@ -10,7 +10,7 @@ use ureq::http::Response;
 use crate::auth::{Authenticator, SCOPE_RECENTLY_PLAYED};
 use crate::error::{Error, Result};
 use crate::id::spotify_id;
-use crate::model::{Episode, Play, Show, TimeRange, Track};
+use crate::model::{Episode, Play, Playlist, Show, TimeRange, Track};
 use crate::token::{AppToken, TokenStore, UserToken, unix_now};
 
 /// Spotify's Web API.
@@ -259,6 +259,27 @@ impl SpotifyClient {
         Ok(())
     }
 
+    /// Creates a new, empty playlist in the logged-in user's library.
+    ///
+    /// Spotify allows several playlists with the same name, so calling this
+    /// twice makes two. The caller has to remember what it created.
+    pub fn create_playlist(
+        &mut self,
+        name: &str,
+        description: &str,
+        public: bool,
+    ) -> Result<Playlist> {
+        self.require_user()?;
+        let created: ApiPlaylist = self.post(
+            "/me/playlists",
+            &json!({ "name": name, "description": description, "public": public }),
+        )?;
+        Ok(Playlist {
+            id: created.id,
+            name: created.name,
+        })
+    }
+
     fn require_user(&self) -> Result<()> {
         if self.is_user() {
             Ok(())
@@ -288,6 +309,12 @@ impl SpotifyClient {
     /// the caller picks it by annotating the variable the result goes into.
     fn get<T: DeserializeOwned>(&mut self, path: &str, query: &[(&str, String)]) -> Result<T> {
         let mut response = self.request(Method::Get, path, query, None)?;
+        Ok(response.body_mut().read_json()?)
+    }
+
+    /// POSTs `body` as JSON and reads the JSON answer into `T`.
+    fn post<T: DeserializeOwned>(&mut self, path: &str, body: &Value) -> Result<T> {
+        let mut response = self.request(Method::Post, path, &[], Some(body))?;
         Ok(response.body_mut().read_json()?)
     }
 
@@ -424,6 +451,12 @@ struct Page<T> {
 
 #[derive(Deserialize)]
 struct ApiShow {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct ApiPlaylist {
     id: String,
     name: String,
 }
@@ -829,6 +862,37 @@ mod tests {
     }
 
     #[test]
+    fn creates_a_playlist_and_returns_its_id() {
+        let mut fx = user();
+        let mock = fx
+            .server
+            .mock("POST", "/me/playlists")
+            .match_header("authorization", "Bearer user-access")
+            .match_body(Matcher::Json(json!({
+                "name": "Top tracks 2026-11",
+                "description": "Saved by scaletta",
+                "public": false,
+            })))
+            .with_status(201)
+            .with_body(r#"{"id":"3cEYpjA9oz9GiPac4AsH4n","name":"Top tracks 2026-11","public":false,"uri":"spotify:playlist:3cEYpjA9oz9GiPac4AsH4n"}"#)
+            .create();
+
+        let playlist = fx
+            .client
+            .create_playlist("Top tracks 2026-11", "Saved by scaletta", false)
+            .unwrap();
+
+        mock.assert();
+        assert_eq!(
+            playlist,
+            Playlist {
+                id: "3cEYpjA9oz9GiPac4AsH4n".to_string(),
+                name: "Top tracks 2026-11".to_string(),
+            }
+        );
+    }
+
+    #[test]
     fn replacing_with_nothing_empties_the_playlist() {
         let mut fx = user();
         let replace = fx
@@ -1051,6 +1115,8 @@ mod tests {
         let error = client.replace_playlist_items(PLAYLIST_ID, &[]).unwrap_err();
         assert!(matches!(error, Error::NotLoggedIn), "{error}");
         let error = client.recently_played(10).unwrap_err();
+        assert!(matches!(error, Error::NotLoggedIn), "{error}");
+        let error = client.create_playlist("x", "", false).unwrap_err();
         assert!(matches!(error, Error::NotLoggedIn), "{error}");
     }
 }

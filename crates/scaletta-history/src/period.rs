@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::error::{Error, Result};
-use crate::time::{DAY_MS, month_start_ms};
+use scaletta_core::{DAY_MS, month_start_ms};
 
 /// The stretch of time a report covers. Everything is counted in UTC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +82,7 @@ impl fmt::Display for Period {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::parse_timestamp_ms;
+    use scaletta_core::parse_timestamp_ms;
 
     fn at(text: &str) -> i64 {
         parse_timestamp_ms(text).unwrap()
