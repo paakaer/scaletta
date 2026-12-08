@@ -29,7 +29,7 @@ fn reads_a_show_and_its_newest_episodes() {
     assert_eq!(show.id, SHOW_ID);
     assert_eq!(show.name, "NPR News Now");
 
-    let episodes = client.show_episodes(&show, 2, Some("US")).unwrap();
+    let episodes = client.show_episodes(&show, 2, 0, Some("US")).unwrap();
     assert!(!episodes.is_empty());
     assert!(episodes.len() <= 2);
     for episode in &episodes {

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use ureq::Body;
 use ureq::http::Response;
 
-use crate::auth::{Authenticator, SCOPE_RECENTLY_PLAYED};
+use crate::auth::{Authenticator, SCOPE_PLAYBACK_POSITION, SCOPE_RECENTLY_PLAYED};
 use crate::error::{Error, Result};
 use crate::id::spotify_id;
 use crate::model::{Episode, Play, Playlist, Show, TimeRange, Track};
@@ -102,18 +102,21 @@ impl SpotifyClient {
         })
     }
 
-    /// The newest episodes of a podcast, newest first.
+    /// Episodes of a podcast, newest first. `offset` skips that many of the
+    /// newest, which is how a caller pages back through a show.
     ///
     /// `limit` is cut down to what Spotify allows ([`EPISODES_LIMIT_MAX`]).
     pub fn show_episodes(
         &mut self,
         show: &Show,
         limit: u8,
+        offset: usize,
         market: Option<&str>,
     ) -> Result<Vec<Episode>> {
         let id = spotify_id(&show.id, "show")?;
         let mut query = market_query(market);
         query.push(("limit", limit.clamp(1, EPISODES_LIMIT_MAX).to_string()));
+        query.push(("offset", offset.to_string()));
 
         let page: Page<ApiEpisode> = self.get(&format!("/shows/{id}/episodes"), &query)?;
         Ok(page
@@ -124,6 +127,46 @@ impl SpotifyClient {
                 uri: episode.uri,
                 name: episode.name,
                 show: show.name.clone(),
+                finished: episode.resume_point.is_some_and(|point| point.fully_played),
+            })
+            .collect())
+    }
+
+    /// Whether Spotify will say which episodes this client's user has
+    /// finished: there has to be a logged-in user, and the login has to
+    /// include the playback position permission.
+    pub fn knows_finished_episodes(&self) -> bool {
+        match &self.session {
+            Session::User { token, .. } => token
+                .scopes
+                .iter()
+                .any(|held| held == SCOPE_PLAYBACK_POSITION),
+            Session::App { .. } => false,
+        }
+    }
+
+    /// Searches for podcasts by name. Returns up to `limit` shows, at most
+    /// [`SEARCH_LIMIT_MAX`].
+    pub fn search_shows(
+        &mut self,
+        query: &str,
+        limit: u8,
+        market: Option<&str>,
+    ) -> Result<Vec<Show>> {
+        let mut parameters = market_query(market);
+        parameters.push(("q", query.to_string()));
+        parameters.push(("type", "show".to_string()));
+        parameters.push(("limit", limit.clamp(1, SEARCH_LIMIT_MAX).to_string()));
+
+        let found: ShowSearchResponse = self.get("/search", &parameters)?;
+        Ok(found
+            .shows
+            .items
+            .into_iter()
+            .flatten()
+            .map(|show| Show {
+                id: show.id,
+                name: show.name,
             })
             .collect())
     }
@@ -280,6 +323,17 @@ impl SpotifyClient {
         })
     }
 
+    /// Replaces the text shown under a playlist's name.
+    pub fn set_playlist_description(&mut self, playlist: &str, description: &str) -> Result<()> {
+        self.require_user()?;
+        let id = spotify_id(playlist, "playlist")?;
+        self.send(
+            Method::Put,
+            &format!("/playlists/{id}"),
+            &json!({ "description": description }),
+        )
+    }
+
     fn require_user(&self) -> Result<()> {
         if self.is_user() {
             Ok(())
@@ -407,7 +461,8 @@ impl SpotifyClient {
 }
 
 /// The playlist fields the client reads, in Spotify's filter syntax.
-const PLAYLIST_FIELDS: &str = "next,items(item(type,uri,name,is_local,artists(name)))";
+const PLAYLIST_FIELDS: &str =
+    "next,items(item(type,uri,name,is_local,external_ids(isrc),artists(name)))";
 
 fn market_query(market: Option<&str>) -> Vec<(&'static str, String)> {
     market
@@ -465,6 +520,21 @@ struct ApiPlaylist {
 struct ApiEpisode {
     uri: String,
     name: String,
+    /// How far the user got. Present only for a logged-in user who granted
+    /// the playback position permission.
+    #[serde(default)]
+    resume_point: Option<ApiResumePoint>,
+}
+
+#[derive(Deserialize)]
+struct ApiResumePoint {
+    #[serde(default)]
+    fully_played: bool,
+}
+
+#[derive(Deserialize)]
+struct ShowSearchResponse {
+    shows: Page<ApiShow>,
 }
 
 #[derive(Deserialize)]
@@ -489,6 +559,15 @@ struct ApiTrack {
     album: Option<ApiAlbum>,
     #[serde(default)]
     duration_ms: Option<u64>,
+    #[serde(default)]
+    external_ids: Option<ApiExternalIds>,
+}
+
+/// Identifiers from outside Spotify. Only the recording code is used.
+#[derive(Deserialize)]
+struct ApiExternalIds {
+    #[serde(default)]
+    isrc: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -525,6 +604,7 @@ impl ApiTrack {
                 .into_iter()
                 .filter_map(|artist| artist.name)
                 .collect(),
+            isrc: self.external_ids.and_then(|ids| ids.isrc),
         })
     }
 }
@@ -651,7 +731,7 @@ mod tests {
             name: "NPR News Now".to_string(),
         };
 
-        let episodes = fx.client.show_episodes(&show, 2, None).unwrap();
+        let episodes = fx.client.show_episodes(&show, 2, 0, None).unwrap();
 
         mock.assert();
         assert_eq!(
@@ -660,6 +740,7 @@ mod tests {
                 uri: "spotify:episode:a".to_string(),
                 name: "2pm headlines".to_string(),
                 show: "NPR News Now".to_string(),
+                finished: false,
             }]
         );
     }
@@ -859,6 +940,138 @@ mod tests {
 
         replace.assert();
         append.assert();
+    }
+
+    #[test]
+    fn episodes_can_be_paged_and_say_whether_they_were_finished() {
+        let mut fx = user();
+        let mock = fx
+            .server
+            .mock("GET", format!("/shows/{SHOW_ID}/episodes").as_str())
+            .match_query(Matcher::AllOf(vec![
+                Matcher::UrlEncoded("limit".into(), "50".into()),
+                Matcher::UrlEncoded("offset".into(), "50".into()),
+            ]))
+            .with_body(
+                r#"{"items":[
+                    {"uri":"spotify:episode:a","name":"Heard",
+                     "resume_point":{"fully_played":true,"resume_position_ms":0}},
+                    {"uri":"spotify:episode:b","name":"Half heard",
+                     "resume_point":{"fully_played":false,"resume_position_ms":90000}},
+                    {"uri":"spotify:episode:c","name":"No information"}
+                ],"next":null}"#,
+            )
+            .create();
+        let show = Show {
+            id: SHOW_ID.to_string(),
+            name: "Talk".to_string(),
+        };
+
+        // Asking for more than a page holds is cut down to Spotify's maximum.
+        let episodes = fx.client.show_episodes(&show, 200, 50, None).unwrap();
+
+        mock.assert();
+        let finished: Vec<(&str, bool)> = episodes
+            .iter()
+            .map(|episode| (episode.name.as_str(), episode.finished))
+            .collect();
+        assert_eq!(
+            finished,
+            [
+                ("Heard", true),
+                ("Half heard", false),
+                ("No information", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn finished_episodes_are_known_only_with_the_permission() {
+        let with_scopes = |scopes: &[&str]| {
+            let fx = user();
+            let mut token = fx.store.load().unwrap().unwrap();
+            token.scopes = scopes.iter().map(|scope| scope.to_string()).collect();
+            fx.store.save(&token).unwrap();
+            let auth = Authenticator::new(&spotify_config());
+            SpotifyClient::for_user(auth, fx.store.clone())
+                .unwrap()
+                .knows_finished_episodes()
+        };
+
+        assert!(with_scopes(&[
+            "user-top-read",
+            "user-read-playback-position"
+        ]));
+        assert!(!with_scopes(&["user-top-read"]));
+        assert!(!with_scopes(&[]));
+        let app = SpotifyClient::for_app(Authenticator::new(&spotify_config()));
+        assert!(!app.knows_finished_episodes());
+    }
+
+    #[test]
+    fn searches_for_shows_by_name() {
+        let mut fx = user();
+        let mock = fx
+            .server
+            .mock("GET", "/search")
+            .match_query(Matcher::AllOf(vec![
+                Matcher::UrlEncoded("q".into(), "freakonomics".into()),
+                Matcher::UrlEncoded("type".into(), "show".into()),
+                Matcher::UrlEncoded("limit".into(), "5".into()),
+            ]))
+            .with_body(
+                r#"{"shows":{"items":[
+                    {"id":"6z4NLXyHPga1UmSJsPK7G1","name":"Freakonomics Radio","publisher":"x"},
+                    null,
+                    {"id":"1JoJkEnjPTOaMi5z2aAHf5","name":"Freakonomics, M.D."}
+                ],"next":null}}"#,
+            )
+            .create();
+
+        let shows = fx.client.search_shows("freakonomics", 5, None).unwrap();
+
+        mock.assert();
+        let names: Vec<&str> = shows.iter().map(|show| show.name.as_str()).collect();
+        assert_eq!(names, ["Freakonomics Radio", "Freakonomics, M.D."]);
+        assert_eq!(shows[0].id, "6z4NLXyHPga1UmSJsPK7G1");
+    }
+
+    #[test]
+    fn tracks_carry_their_recording_code_when_spotify_gives_one() {
+        let mut fx = user();
+        fx.server
+            .mock("GET", "/search")
+            .match_query(Matcher::Any)
+            .with_body(
+                r#"{"tracks":{"items":[
+                    {"uri":"spotify:track:a","name":"Coded","artists":[],
+                     "external_ids":{"isrc":"USRC12601916"}},
+                    {"uri":"spotify:track:b","name":"No code","artists":[],"external_ids":{}},
+                    {"uri":"spotify:track:c","name":"No ids at all","artists":[]}
+                ],"next":null}}"#,
+            )
+            .create();
+
+        let tracks = fx.client.search_tracks("x", 3, None).unwrap();
+        let codes: Vec<Option<&str>> = tracks.iter().map(|track| track.isrc.as_deref()).collect();
+        assert_eq!(codes, [Some("USRC12601916"), None, None]);
+    }
+
+    #[test]
+    fn sets_a_playlists_description() {
+        let mut fx = user();
+        let mock = fx
+            .server
+            .mock("PUT", format!("/playlists/{PLAYLIST_ID}").as_str())
+            .match_header("authorization", "Bearer user-access")
+            .match_body(Matcher::Json(json!({ "description": "19 songs." })))
+            .create();
+
+        fx.client
+            .set_playlist_description(PLAYLIST_ID, "19 songs.")
+            .unwrap();
+
+        mock.assert();
     }
 
     #[test]
@@ -1117,6 +1330,10 @@ mod tests {
         let error = client.recently_played(10).unwrap_err();
         assert!(matches!(error, Error::NotLoggedIn), "{error}");
         let error = client.create_playlist("x", "", false).unwrap_err();
+        assert!(matches!(error, Error::NotLoggedIn), "{error}");
+        let error = client
+            .set_playlist_description(PLAYLIST_ID, "x")
+            .unwrap_err();
         assert!(matches!(error, Error::NotLoggedIn), "{error}");
     }
 }

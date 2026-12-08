@@ -21,6 +21,13 @@ pub enum Error {
     #[error("in [dailydrive]: {0}")]
     Config(String),
 
+    #[error(
+        "the podcast mode `{mode}` (set for {show}) needs to know which episodes you have \
+         finished. Log in with `scaletta auth login`; if you are logged in already, the \
+         login is older than this feature, so log in again"
+    )]
+    PlaybackUnknown { mode: &'static str, show: String },
+
     #[error("nothing to put in the playlist: no episodes and no songs were found")]
     Empty,
 }

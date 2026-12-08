@@ -19,7 +19,11 @@ pub const SCOPES: &[&str] = &[
     "playlist-modify-public",
     "user-top-read",
     SCOPE_RECENTLY_PLAYED,
+    SCOPE_PLAYBACK_POSITION,
 ];
+
+/// Lets scaletta see which podcast episodes the user has finished.
+pub const SCOPE_PLAYBACK_POSITION: &str = "user-read-playback-position";
 
 /// Lets scaletta see the tracks the user played last.
 pub const SCOPE_RECENTLY_PLAYED: &str = "user-read-recently-played";

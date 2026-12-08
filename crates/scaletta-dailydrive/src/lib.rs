@@ -22,12 +22,14 @@ mod select;
 mod source;
 mod state;
 
-pub use config::{DailyDriveConfig, MusicConfig, PodcastConfig};
+pub use config::{
+    AlternateConfig, DailyDriveConfig, EpisodeMode, MusicConfig, PodcastConfig, SharesConfig,
+};
 pub use error::{Error, Result};
 pub use mix::mix;
 pub use pattern::{MixPattern, PatternError, Slot};
 pub use plan::{Plan, Refresh, plan, refresh_podcasts};
-pub use select::select_music;
+pub use select::{Pools, apportion, select_music};
 pub use source::Source;
 pub use state::{State, StateStore};
 

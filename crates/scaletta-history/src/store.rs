@@ -317,6 +317,7 @@ mod tests {
                 uri: format!("spotify:track:{track}"),
                 name: track.to_string(),
                 artists: artists.iter().map(|artist| artist.to_string()).collect(),
+                isrc: None,
             },
             album: Some("Album".to_string()),
             duration_ms: 180_000,

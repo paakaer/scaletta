@@ -3,56 +3,148 @@ use std::collections::HashSet;
 use fastrand::Rng;
 use scaletta_core::Track;
 
+/// The songs each source came up with, before any are chosen.
+#[derive(Debug, Default)]
+pub struct Pools {
+    /// The user's most played tracks.
+    pub top_tracks: Vec<Track>,
+    /// Tracks from the playlists named in the settings.
+    pub playlists: Vec<Track>,
+    /// Tracks found by searching for the configured genres.
+    pub genres: Vec<Track>,
+}
+
 /// Chooses the songs for the playlist.
 ///
-/// `familiar` is music the user already knows (their playlists and most
-/// played tracks); `discovery` is music found by genre. With both, about
-/// half the songs come from each, the familiar side getting the odd one.
-/// When one side cannot supply its share, the other fills in.
+/// `weights` says how the `songs` are divided among the three sources, in
+/// the order top tracks, playlists, genres. Only their proportions matter.
+/// When a source cannot supply its share, the others fill in, so the result
+/// has `songs` tracks whenever the sources hold that many between them.
 ///
-/// No song appears twice, even if several sources return it.
+/// The same song never appears twice, even when several sources return it
+/// or Spotify lists it under more than one track.
 pub fn select_music(
-    familiar: Vec<Track>,
-    discovery: Vec<Track>,
+    pools: Pools,
+    weights: [u32; 3],
     songs: usize,
     shuffle: bool,
     rng: &mut Rng,
 ) -> Vec<Track> {
-    // One shared set, so a discovery track the user already has is dropped.
-    let mut seen = HashSet::new();
-    let mut familiar = unique(familiar, &mut seen);
-    let mut discovery = unique(discovery, &mut seen);
+    // One shared record of what was seen, so a song a later source offers
+    // again is dropped there. Top tracks come first: they are the surest.
+    let mut seen = Seen::default();
+    let mut pools =
+        [pools.top_tracks, pools.playlists, pools.genres].map(|pool| unique(pool, &mut seen));
     if shuffle {
-        rng.shuffle(&mut familiar);
-        rng.shuffle(&mut discovery);
+        for pool in &mut pools {
+            rng.shuffle(pool);
+        }
     }
 
-    let familiar_share = if discovery.is_empty() {
-        songs
-    } else {
-        songs.div_ceil(2)
-    };
-
-    let mut chosen = take(&mut familiar, familiar_share);
-    let still_needed = songs - chosen.len();
-    chosen.extend(take(&mut discovery, still_needed));
-    // Discovery came up short: use what is left of the familiar music.
-    let still_needed = songs - chosen.len();
-    chosen.extend(take(&mut familiar, still_needed));
+    let targets = apportion(songs, weights);
+    let mut chosen = Vec::with_capacity(songs);
+    for (pool, target) in pools.iter_mut().zip(targets) {
+        chosen.extend(take(pool, target));
+    }
+    // Some source fell short of its share: use what the others have left.
+    for pool in &mut pools {
+        let still_needed = songs - chosen.len();
+        chosen.extend(take(pool, still_needed));
+    }
 
     if shuffle {
-        // Blend the two halves instead of playing one after the other.
+        // Blend the sources instead of playing one after the other.
         rng.shuffle(&mut chosen);
     }
     chosen
 }
 
-/// Keeps the first occurrence of each track, going by URI.
-fn unique(tracks: Vec<Track>, seen: &mut HashSet<String>) -> Vec<Track> {
+/// Divides `total` among three weights so that the parts are whole numbers
+/// and add up to `total` exactly.
+///
+/// Each part first gets its share rounded down. The units left over go, one
+/// each, to the parts that lost the most by rounding. With all weights at
+/// zero, nothing is given out.
+pub fn apportion(total: usize, weights: [u32; 3]) -> [usize; 3] {
+    let weight_sum: u64 = weights.iter().map(|&weight| u64::from(weight)).sum();
+    if weight_sum == 0 {
+        return [0; 3];
+    }
+    let total = total as u64;
+
+    // Work in whole numbers: `total * weight` divided by the sum gives the
+    // rounded-down share, and the remainder says how much rounding cost.
+    let mut parts = [0u64; 3];
+    let mut lost = [0u64; 3];
+    for source in 0..3 {
+        let exact = total * u64::from(weights[source]);
+        parts[source] = exact / weight_sum;
+        lost[source] = exact % weight_sum;
+    }
+
+    let mut left_over = total - parts.iter().sum::<u64>();
+    while left_over > 0 {
+        // The part that lost most; on a tie, the earlier source.
+        let neediest = (0..3)
+            .max_by_key(|&source| (lost[source], std::cmp::Reverse(source)))
+            .unwrap_or(0);
+        parts[neediest] += 1;
+        lost[neediest] = 0;
+        left_over -= 1;
+    }
+    parts.map(|part| part as usize)
+}
+
+/// What has been seen of the songs so far, in three ways a song can be
+/// recognised.
+#[derive(Default)]
+struct Seen {
+    uris: HashSet<String>,
+    /// Recording codes. Two tracks with the same code are one recording.
+    isrcs: HashSet<String>,
+    /// Title and artists, tidied up. Catches the same song listed as
+    /// separate tracks when Spotify gives no recording code.
+    songs: HashSet<String>,
+}
+
+impl Seen {
+    /// Records `track` and says whether it is a song not seen before.
+    fn is_new(&mut self, track: &Track) -> bool {
+        let song = song_key(track);
+        let known = self.uris.contains(&track.uri)
+            || track
+                .isrc
+                .as_ref()
+                .is_some_and(|isrc| self.isrcs.contains(isrc))
+            || self.songs.contains(&song);
+
+        self.uris.insert(track.uri.clone());
+        if let Some(isrc) = &track.isrc {
+            self.isrcs.insert(isrc.clone());
+        }
+        self.songs.insert(song);
+        !known
+    }
+}
+
+/// Title and artists in a form that ignores capitals and spacing.
+fn song_key(track: &Track) -> String {
+    let tidy = |text: &str| {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let artists: Vec<String> = track.artists.iter().map(|artist| tidy(artist)).collect();
+    // A separator that cannot occur in a name keeps title and artists apart.
+    format!("{}\u{1f}{}", tidy(&track.name), artists.join("\u{1f}"))
+}
+
+/// Keeps the first occurrence of each song.
+fn unique(tracks: Vec<Track>, seen: &mut Seen) -> Vec<Track> {
     tracks
         .into_iter()
-        // `insert` returns false when the URI was already in the set.
-        .filter(|track| seen.insert(track.uri.clone()))
+        .filter(|track| seen.is_new(track))
         .collect()
 }
 
@@ -72,6 +164,7 @@ mod tests {
                 uri: format!("{prefix}{n}"),
                 name: format!("Song {prefix}{n}"),
                 artists: vec![],
+                isrc: None,
             })
             .collect()
     }
@@ -87,62 +180,147 @@ mod tests {
             .count()
     }
 
+    fn pools(top: usize, playlists: usize, genres: usize) -> Pools {
+        Pools {
+            top_tracks: tracks("t", top),
+            playlists: tracks("p", playlists),
+            genres: tracks("g", genres),
+        }
+    }
+
     /// Selection without shuffling, where the outcome is fully predictable.
-    fn in_order(familiar: Vec<Track>, discovery: Vec<Track>, songs: usize) -> Vec<Track> {
-        select_music(familiar, discovery, songs, false, &mut Rng::with_seed(1))
+    fn in_order(pools: Pools, weights: [u32; 3], songs: usize) -> Vec<Track> {
+        select_music(pools, weights, songs, false, &mut Rng::with_seed(1))
     }
 
     #[test]
-    fn without_discovery_every_song_is_familiar() {
-        let chosen = in_order(tracks("f", 10), vec![], 4);
-        assert_eq!(uris(&chosen), ["f1", "f2", "f3", "f4"]);
+    fn shares_are_whole_numbers_that_add_up() {
+        // 19 songs at 35-35-30: 6.65, 6.65 and 5.7. Rounded down that is 17;
+        // the two spare go to genres (lost .7) and top tracks (lost .65,
+        // and first of the tie).
+        assert_eq!(apportion(19, [35, 35, 30]), [7, 6, 6]);
+        assert_eq!(apportion(19, [1, 0, 0]), [19, 0, 0]);
+        assert_eq!(apportion(19, [1, 0, 1]), [10, 0, 9]);
+        assert_eq!(apportion(5, [1, 1, 0]), [3, 2, 0]);
+        assert_eq!(apportion(10, [50, 0, 50]), [5, 0, 5]);
+        assert_eq!(apportion(1, [1, 1, 1]), [1, 0, 0]);
+        assert_eq!(apportion(0, [1, 1, 1]), [0, 0, 0]);
+        assert_eq!(apportion(19, [0, 0, 0]), [0, 0, 0]);
+
+        // Whatever the weights, nothing is lost or invented.
+        for total in 0..40 {
+            for weights in [[35, 35, 30], [1, 2, 3], [7, 0, 1], [0, 5, 5], [1, 1, 1]] {
+                let parts = apportion(total, weights);
+                assert_eq!(parts.iter().sum::<usize>(), total, "{total} by {weights:?}");
+            }
+        }
     }
 
     #[test]
-    fn with_discovery_the_songs_are_split_in_half() {
-        let chosen = in_order(tracks("f", 10), tracks("d", 10), 5);
-        // Five songs: three familiar (the odd one), two discovery.
-        assert_eq!(uris(&chosen), ["f1", "f2", "f3", "d1", "d2"]);
+    fn each_source_supplies_its_share() {
+        let chosen = in_order(pools(20, 20, 20), [35, 35, 30], 19);
+        assert_eq!(chosen.len(), 19);
+        assert_eq!(count(&chosen, "t"), 7);
+        assert_eq!(count(&chosen, "p"), 6);
+        assert_eq!(count(&chosen, "g"), 6);
+        // Unshuffled, the sources follow one another, each in its own order.
+        assert_eq!(
+            uris(&chosen)[..8],
+            ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "p1"]
+        );
     }
 
     #[test]
-    fn discovery_fills_in_when_familiar_music_runs_short() {
-        let chosen = in_order(tracks("f", 1), tracks("d", 10), 6);
-        assert_eq!(uris(&chosen), ["f1", "d1", "d2", "d3", "d4", "d5"]);
+    fn a_source_with_no_weight_supplies_nothing_while_others_can() {
+        let chosen = in_order(pools(20, 20, 20), [1, 0, 1], 6);
+        assert_eq!(uris(&chosen), ["t1", "t2", "t3", "g1", "g2", "g3"]);
     }
 
     #[test]
-    fn familiar_music_fills_in_when_discovery_runs_short() {
-        let chosen = in_order(tracks("f", 10), tracks("d", 1), 6);
-        assert_eq!(uris(&chosen), ["f1", "f2", "f3", "d1", "f4", "f5"]);
+    fn other_sources_fill_in_when_one_runs_short() {
+        // Top tracks should give 3 of 6 but have only 1.
+        let chosen = in_order(pools(1, 0, 10), [1, 0, 1], 6);
+        assert_eq!(uris(&chosen), ["t1", "g1", "g2", "g3", "g4", "g5"]);
+
+        // Genres should give 3 but have only 1: top tracks make up for it.
+        let chosen = in_order(pools(10, 0, 1), [1, 0, 1], 6);
+        assert_eq!(uris(&chosen), ["t1", "t2", "t3", "g1", "t4", "t5"]);
     }
 
     #[test]
     fn returns_what_there_is_when_there_is_not_enough() {
-        let chosen = in_order(tracks("f", 2), tracks("d", 1), 10);
-        assert_eq!(uris(&chosen), ["f1", "f2", "d1"]);
-        assert!(in_order(vec![], vec![], 10).is_empty());
-        assert!(in_order(tracks("f", 3), tracks("d", 3), 0).is_empty());
+        let chosen = in_order(pools(2, 0, 1), [1, 0, 1], 10);
+        assert_eq!(uris(&chosen), ["t1", "t2", "g1"]);
+        assert!(in_order(pools(0, 0, 0), [1, 1, 1], 10).is_empty());
+        assert!(in_order(pools(3, 3, 3), [1, 1, 1], 0).is_empty());
     }
 
     #[test]
-    fn a_song_is_never_chosen_twice() {
-        // f1 comes from two familiar sources, and discovery returns f2 again.
-        let mut familiar = tracks("f", 3);
-        familiar.extend(tracks("f", 1));
-        let mut discovery = tracks("f", 2).split_off(1);
-        discovery.extend(tracks("d", 2));
+    fn the_same_track_from_two_sources_is_chosen_once() {
+        // Both playlists and genres offer t1 and t2 again.
+        let mut playlists = tracks("t", 2);
+        playlists.extend(tracks("p", 2));
+        let mut genres = tracks("t", 1);
+        genres.extend(tracks("g", 2));
+        let pools = Pools {
+            top_tracks: tracks("t", 3),
+            playlists,
+            genres,
+        };
 
-        let chosen = in_order(familiar, discovery, 10);
-        assert_eq!(uris(&chosen), ["f1", "f2", "f3", "d1", "d2"]);
+        let chosen = in_order(pools, [1, 1, 1], 10);
+        assert_eq!(uris(&chosen), ["t1", "t2", "t3", "p1", "p2", "g1", "g2"]);
     }
 
     #[test]
-    fn shuffling_keeps_the_split_and_changes_the_order() {
+    fn the_same_recording_under_two_tracks_is_chosen_once() {
+        let track = |uri: &str, name: &str, artist: &str, isrc: Option<&str>| Track {
+            uri: uri.to_string(),
+            name: name.to_string(),
+            artists: vec![artist.to_string()],
+            isrc: isrc.map(str::to_string),
+        };
+        let pools = Pools {
+            top_tracks: vec![
+                track(
+                    "album-version",
+                    "Certe notti",
+                    "Ligabue",
+                    Some("ITB269500072"),
+                ),
+                track("no-code", "Il mio canto libero", "Lucio Battisti", None),
+            ],
+            playlists: vec![
+                // The same recording, released again: same code, other title.
+                track(
+                    "best-of-version",
+                    "Certe notti (Remastered)",
+                    "Ligabue",
+                    Some("ITB269500072"),
+                ),
+                // No code, but the same title and artist, spelled differently.
+                track(
+                    "other-listing",
+                    "il  mio canto LIBERO",
+                    "lucio battisti",
+                    None,
+                ),
+                // Same title by someone else is a different song.
+                track("cover", "Certe notti", "Somebody Else", None),
+            ],
+            genres: vec![],
+        };
+
+        let chosen = in_order(pools, [1, 1, 0], 10);
+        assert_eq!(uris(&chosen), ["album-version", "no-code", "cover"]);
+    }
+
+    #[test]
+    fn shuffling_keeps_the_shares_and_changes_the_order() {
         let pick = |seed: u64| {
             select_music(
-                tracks("f", 30),
-                tracks("d", 30),
+                pools(30, 30, 30),
+                [35, 35, 30],
                 19,
                 true,
                 &mut Rng::with_seed(seed),
@@ -153,16 +331,20 @@ mod tests {
 
         for chosen in [&first, &second] {
             assert_eq!(chosen.len(), 19);
-            assert_eq!(count(chosen, "f"), 10);
-            assert_eq!(count(chosen, "d"), 9);
+            assert_eq!(count(chosen, "t"), 7);
+            assert_eq!(count(chosen, "p"), 6);
+            assert_eq!(count(chosen, "g"), 6);
             let distinct: HashSet<&str> = uris(chosen).into_iter().collect();
             assert_eq!(distinct.len(), 19);
         }
         // Different seeds give different playlists; the same seed repeats.
         assert_ne!(uris(&first), uris(&second));
         assert_eq!(uris(&first), uris(&pick(1)));
-        // And the two halves are blended, not played one after the other.
-        let leading_familiar = first.iter().take_while(|t| t.uri.starts_with('f')).count();
-        assert!(leading_familiar < 10, "{:?}", uris(&first));
+        // And the sources are blended, not played one after the other.
+        let leading_top = first
+            .iter()
+            .take_while(|track| track.uri.starts_with('t'))
+            .count();
+        assert!(leading_top < 7, "{:?}", uris(&first));
     }
 }

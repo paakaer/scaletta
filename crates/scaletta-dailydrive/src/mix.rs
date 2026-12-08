@@ -50,6 +50,7 @@ mod tests {
                 uri: format!("{prefix}{n}"),
                 name: format!("Episode {n}"),
                 show: "Show".to_string(),
+                finished: false,
             })
             .collect()
     }
@@ -60,6 +61,7 @@ mod tests {
                 uri: format!("t{n}"),
                 name: format!("Song {n}"),
                 artists: vec!["Artist".to_string()],
+                isrc: None,
             })
             .collect()
     }

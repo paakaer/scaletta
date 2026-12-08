@@ -21,7 +21,9 @@ mod notify;
 mod time;
 mod token;
 
-pub use auth::{ACCOUNTS_URL, Authenticator, SCOPE_RECENTLY_PLAYED, SCOPES};
+pub use auth::{
+    ACCOUNTS_URL, Authenticator, SCOPE_PLAYBACK_POSITION, SCOPE_RECENTLY_PLAYED, SCOPES,
+};
 pub use client::{
     API_URL, EPISODES_LIMIT_MAX, RECENTLY_PLAYED_MAX, SEARCH_LIMIT_MAX, SpotifyClient,
 };
@@ -36,6 +38,7 @@ pub use login::login;
 pub use model::{Episode, Item, Play, Playlist, Show, TimeRange, Track};
 pub use notify::{Notifier, NotifyConfig, TelegramConfig};
 pub use time::{
-    DAY_MS, YearMonth, civil_from_days, days_from_civil, month_start_ms, parse_timestamp_ms,
+    DAY_MS, YearMonth, civil_from_days, days_from_civil, format_utc, month_start_ms,
+    parse_timestamp_ms,
 };
 pub use token::{AppToken, LOGIN_LIFETIME_SECS, TokenStore, UserToken, unix_now};

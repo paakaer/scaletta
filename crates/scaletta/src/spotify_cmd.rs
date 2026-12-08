@@ -1,6 +1,6 @@
 use anyhow::Result;
 use clap::Subcommand;
-use scaletta_core::{Item, TimeRange, parse_market};
+use scaletta_core::{Item, Show, TimeRange, parse_market};
 
 use crate::session;
 
@@ -13,6 +13,20 @@ pub enum SpotifyCommand {
 
         /// How many episodes to list (Spotify allows up to 50).
         #[arg(long, default_value_t = 3)]
+        limit: u8,
+
+        /// Two-letter country code, for example IT. Defaults to the one in config.toml.
+        #[arg(long, value_parser = market_argument)]
+        market: Option<String>,
+    },
+
+    /// Find a podcast by name, to get its ID or link.
+    Shows {
+        /// The name, or part of it.
+        query: String,
+
+        /// How many shows to list (Spotify allows up to 10).
+        #[arg(long, default_value_t = 5)]
         limit: u8,
 
         /// Two-letter country code, for example IT. Defaults to the one in config.toml.
@@ -67,8 +81,19 @@ pub fn run(command: SpotifyCommand) -> Result<()> {
         } => {
             let market = market(flag);
             let show = client.show(&show, market.as_deref())?;
-            let episodes = client.show_episodes(&show, limit, market.as_deref())?;
+            let episodes = client.show_episodes(&show, limit, 0, market.as_deref())?;
             episodes.into_iter().map(Item::from).collect()
+        }
+        SpotifyCommand::Shows {
+            query,
+            limit,
+            market: flag,
+        } => {
+            let market = market(flag);
+            let shows = client.search_shows(&query, limit, market.as_deref())?;
+            // Shows are not playlist items, so they have their own listing.
+            print!("{}", show_listing(&shows));
+            return Ok(());
         }
         SpotifyCommand::Search {
             query,
@@ -99,6 +124,23 @@ fn market_argument(text: &str) -> Result<String, String> {
     parse_market(text).map_err(|error| error.to_string())
 }
 
+/// One numbered entry per show, with the link to paste into config.toml.
+pub fn show_listing(shows: &[Show]) -> String {
+    if shows.is_empty() {
+        return "Nothing found.\n".to_string();
+    }
+    let mut text = String::new();
+    for (index, show) in shows.iter().enumerate() {
+        text.push_str(&format!(
+            "{:>3}. {}\n     https://open.spotify.com/show/{}\n",
+            index + 1,
+            show.name,
+            show.id
+        ));
+    }
+    text
+}
+
 fn listing(items: &[Item]) -> String {
     if items.is_empty() {
         return "Nothing found.\n".to_string();
@@ -123,12 +165,26 @@ mod tests {
             uri: "spotify:track:1".to_string(),
             name: "Song".to_string(),
             artists: vec!["Artist".to_string()],
+            isrc: None,
         })];
         assert_eq!(
             listing(&items),
             "  1. Song — Artist\n     spotify:track:1\n"
         );
         assert_eq!(listing(&[]), "Nothing found.\n");
+    }
+
+    #[test]
+    fn show_listing_gives_each_show_with_its_link() {
+        let shows = [Show {
+            id: "6z4NLXyHPga1UmSJsPK7G1".to_string(),
+            name: "Freakonomics Radio".to_string(),
+        }];
+        assert_eq!(
+            show_listing(&shows),
+            "  1. Freakonomics Radio\n     https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1\n"
+        );
+        assert_eq!(show_listing(&[]), "Nothing found.\n");
     }
 
     #[test]

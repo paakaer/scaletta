@@ -107,6 +107,16 @@ fn build_playlist(dry_run: bool, podcasts_only: bool) -> Result<()> {
     );
 
     let now = unix_now();
+    if settings.describe {
+        let description = plan.description(previous.is_some(), now);
+        // The playlist itself is already updated, so a failure here is
+        // reported and the run carries on.
+        if let Err(error) = client.set_playlist_description(&settings.playlist, &description) {
+            println!(
+                "Note: the playlist was updated, but its description could not be changed: {error}"
+            );
+        }
+    }
     let state = match &previous {
         Some(previous) => State::after_refresh(&plan, previous, now),
         None => State::after_full_run(&plan, now),
@@ -158,6 +168,7 @@ fn preview(args: &PreviewArgs) -> String {
             uri: format!("spotify:track:placeholder{n}"),
             name: format!("Song {n}"),
             artists: vec!["Artist".to_string()],
+            isrc: None,
         })
         .collect();
 
@@ -176,6 +187,7 @@ fn placeholder_episode(show: String) -> Episode {
         uri: format!("spotify:episode:{}", show.to_lowercase().replace(' ', "-")),
         name: "Latest episode".to_string(),
         show,
+        finished: false,
     }
 }
 
@@ -245,6 +257,7 @@ mod tests {
                     uri: "spotify:track:1".to_string(),
                     name: "Song".to_string(),
                     artists: vec!["Artist".to_string()],
+                    isrc: None,
                 }),
             ],
             notes: vec!["Found only 1 of the 19 songs asked for.".to_string()],
