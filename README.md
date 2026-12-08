@@ -18,8 +18,8 @@ Early days.
 | Daily Drive mixing logic (order of episodes and songs) | Done |
 | Spotify login and API client | Done |
 | Daily Drive building a real playlist | Done |
-| Refreshing only the podcasts between full runs | Next |
-| Running on a schedule | Planned |
+| Refreshing only the podcasts between full runs | Done |
+| Running on a schedule | Documented for cron |
 
 ## Requirements
 
@@ -185,6 +185,50 @@ cargo run -- dailydrive run
 
 This replaces the playlist's contents. If any lookup fails, the run stops and the
 playlist is left as it was.
+
+### 4. Keep the podcasts fresh
+
+Some shows publish many times a day. To bring in newer episodes without changing the
+music:
+
+```bash
+cargo run -- dailydrive run --podcasts-only
+```
+
+This keeps the songs chosen by the last full run. When the shows have nothing newer
+than what the playlist already holds, it changes nothing, so it is safe to run often.
+Before any full run has happened it behaves like a full run.
+
+scaletta remembers what the last run wrote in `dailydrive-state.json`, next to
+`config.toml`. A podcast refresh reuses the saved songs as they are, so after changing
+settings such as `songs` or the music sources, do a full run to apply them.
+
+### 5. Run it on a schedule
+
+Install the program so it can run without `cargo`. This puts `scaletta` in
+`~/.cargo/bin`:
+
+```bash
+cargo install --locked --path crates/scaletta
+```
+
+On Linux or macOS, `crontab -e` opens your schedule. These two lines choose new songs
+every morning at 04:00 and look for newer episodes at five past every hour, in the
+computer's own time zone:
+
+```text
+0 4 * * * $HOME/.cargo/bin/scaletta dailydrive run >> $HOME/scaletta.log 2>&1
+5 * * * * $HOME/.cargo/bin/scaletta dailydrive run --podcasts-only >> $HOME/scaletta.log 2>&1
+```
+
+Things to know:
+
+- The computer has to be on at those times.
+- Keep the two jobs on different minutes, as above, so they never run at once.
+- Spotify ends the login after 180 days. From then on the log shows
+  `the Spotify login has expired`; run `scaletta auth login` again. `scaletta auth status`
+  tells you ahead of time.
+- After updating the code, run the `cargo install` line again.
 
 ### If something fails
 

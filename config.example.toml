@@ -26,6 +26,7 @@ client_secret = "your-client-secret"
 # ---------------------------------------------------------------------------
 # Daily Drive: a playlist mixing your podcasts with music.
 # Run it with `scaletta dailydrive run`; add `--dry-run` to only look.
+# `--podcasts-only` keeps the songs and brings in newer episodes.
 # ---------------------------------------------------------------------------
 
 [dailydrive]

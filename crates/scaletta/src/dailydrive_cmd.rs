@@ -1,7 +1,10 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
-use scaletta_core::{Episode, Error, Item, Track};
-use scaletta_dailydrive::{DailyDriveConfig, MixPattern, Plan, Rng, mix, plan};
+use scaletta_core::{Episode, Error, Item, Track, unix_now};
+use scaletta_dailydrive::{
+    DailyDriveConfig, MixPattern, Plan, Refresh, Rng, State, StateStore, mix, plan,
+    refresh_podcasts,
+};
 
 use crate::session;
 
@@ -12,6 +15,11 @@ pub enum DailydriveCommand {
         /// Show what the playlist would contain, without changing it.
         #[arg(long)]
         dry_run: bool,
+
+        /// Keep the songs of the last full run and only bring in newer
+        /// episodes. Leaves the playlist alone when there are none.
+        #[arg(long)]
+        podcasts_only: bool,
     },
 
     /// Show how a mix pattern lays out a playlist, using placeholder items.
@@ -39,15 +47,24 @@ pub struct PreviewArgs {
 
 pub fn run(command: DailydriveCommand) -> Result<()> {
     match command {
-        DailydriveCommand::Run { dry_run } => build_playlist(dry_run)?,
+        DailydriveCommand::Run {
+            dry_run,
+            podcasts_only,
+        } => build_playlist(dry_run, podcasts_only)?,
         DailydriveCommand::Preview(args) => print!("{}", preview(&args)),
     }
     Ok(())
 }
 
+/// The file Daily Drive keeps its memory in, inside scaletta's folder.
+const STATE_FILE: &str = "dailydrive-state.json";
+
 /// Gathers episodes and songs, shows the result, and unless this is a dry
 /// run replaces the playlist's contents with it.
-fn build_playlist(dry_run: bool) -> Result<()> {
+///
+/// With `podcasts_only`, the songs of the last full run are kept and only
+/// newer episodes are brought in.
+fn build_playlist(dry_run: bool, podcasts_only: bool) -> Result<()> {
     let (paths, config) = session::load_config()?;
     let settings = DailyDriveConfig::from_config(&config)?;
     let mut client = session::client(&config, &paths)?;
@@ -55,20 +72,48 @@ fn build_playlist(dry_run: bool) -> Result<()> {
     if !dry_run && !client.is_user() {
         return Err(Error::NotLoggedIn.into());
     }
-
     let market = config.spotify.market.as_deref();
-    let plan = plan(&mut client, &settings, market, &mut Rng::new())?;
+    let store = StateStore::new(paths.file(STATE_FILE));
+
+    // A podcast refresh builds on what an earlier full run left behind.
+    let previous = if podcasts_only { store.load()? } else { None };
+    if podcasts_only && previous.is_none() {
+        println!("No full run has been recorded yet, so this run chooses the songs too.");
+    }
+
+    let plan = match &previous {
+        Some(previous) => match refresh_podcasts(&mut client, &settings, market, previous)? {
+            Refresh::Changed(plan) => plan,
+            Refresh::Unchanged { notes } => {
+                for note in &notes {
+                    println!("Note: {note}");
+                }
+                println!("No newer episodes. The playlist was left as it is.");
+                return Ok(());
+            }
+        },
+        None => plan(&mut client, &settings, market, &mut Rng::new())?,
+    };
     print!("{}", report(&plan));
 
     if dry_run {
         println!("Dry run: the playlist was not changed.");
-    } else {
-        client.replace_playlist_items(&settings.playlist, &plan.uris())?;
-        println!(
-            "The playlist on Spotify now has these {} items.",
-            plan.items.len()
-        );
+        return Ok(());
     }
+    client.replace_playlist_items(&settings.playlist, &plan.uris())?;
+    println!(
+        "The playlist on Spotify now has these {} items.",
+        plan.items.len()
+    );
+
+    let now = unix_now();
+    let state = match &previous {
+        Some(previous) => State::after_refresh(&plan, previous, now),
+        None => State::after_full_run(&plan, now),
+    };
+    store.save(&state).context(
+        "the playlist was updated, but it could not be recorded for the next podcast refresh",
+    )?;
     Ok(())
 }
 
@@ -172,15 +217,22 @@ mod tests {
     #[test]
     fn run_changes_the_playlist_unless_told_not_to() {
         for (arguments, expected) in [
-            (&["dailydrive", "run"][..], false),
-            (&["dailydrive", "run", "--dry-run"][..], true),
+            (&["dailydrive", "run"][..], (false, false)),
+            (&["dailydrive", "run", "--dry-run"][..], (true, false)),
+            (&["dailydrive", "run", "--podcasts-only"][..], (false, true)),
+            (
+                &["dailydrive", "run", "--podcasts-only", "--dry-run"][..],
+                (true, true),
+            ),
         ] {
-            let Command::Dailydrive(DailydriveCommand::Run { dry_run }) =
-                parse(arguments).unwrap().command
+            let Command::Dailydrive(DailydriveCommand::Run {
+                dry_run,
+                podcasts_only,
+            }) = parse(arguments).unwrap().command
             else {
                 panic!("parsed as a different command");
             };
-            assert_eq!(dry_run, expected);
+            assert_eq!((dry_run, podcasts_only), expected);
         }
     }
 
