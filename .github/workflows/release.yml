@@ -4,8 +4,9 @@
 # To make a release: Actions tab, "Release", "Run workflow", and type the
 # version, for example v0.1.0. It has to match `version` in Cargo.toml.
 #
-# The build job also runs on pull requests that change this file, so a
-# broken build is found before anyone tries to release.
+# The build job also runs on pull requests that change this file or the
+# dependencies (Cargo.lock), so a build that breaks on one of the release
+# machines is found before anyone tries to release.
 name: Release
 
 on:
@@ -18,6 +19,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - Cargo.lock
 
 permissions:
   contents: read
