@@ -1,0 +1,24 @@
+# scaletta configuration.
+#
+# Copy this file to your configuration folder as `config.toml` and fill it in:
+#
+#   Linux:    ~/.config/scaletta/config.toml
+#   macOS:    ~/Library/Application Support/scaletta/config.toml
+#   Windows:  %APPDATA%\scaletta\config.toml
+#
+# To keep it somewhere else, set the SCALETTA_DIR environment variable to a
+# folder of your choice. Never commit the filled-in file: it holds a secret.
+
+[spotify]
+# From your app's page on https://developer.spotify.com/dashboard
+# These two can also come from the environment variables
+# SCALETTA_CLIENT_ID and SCALETTA_CLIENT_SECRET.
+client_id = "your-client-id"
+client_secret = "your-client-secret"
+
+# Must match a redirect URI registered on the app's page, character for
+# character. This is the default.
+# redirect_uri = "http://127.0.0.1:8888/callback"
+
+# Two-letter country code used when looking things up. Optional.
+# market = "IT"
