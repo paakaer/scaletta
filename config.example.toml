@@ -22,3 +22,53 @@ client_secret = "your-client-secret"
 
 # Two-letter country code used when looking things up. Optional.
 # market = "IT"
+
+# ---------------------------------------------------------------------------
+# Daily Drive: a playlist mixing your podcasts with music.
+# Run it with `scaletta dailydrive run`; add `--dry-run` to only look.
+# ---------------------------------------------------------------------------
+
+[dailydrive]
+# The playlist to fill. Create an empty one in Spotify and paste its share
+# link (or ID) here. Its contents are REPLACED on every run.
+playlist = "https://open.spotify.com/playlist/your-playlist-id"
+
+# Order of podcast (P) and music (M) slots. It repeats until the items run
+# out. PMMMM is one episode, four songs, repeat.
+# pattern = "PMMMM"
+
+# How many songs the playlist should have.
+# songs = 19
+
+# Pick songs at random (true) or take them in the order Spotify returns them.
+# shuffle = true
+
+# One block per show, in the order they should appear.
+[[dailydrive.podcasts]]
+show = "https://open.spotify.com/show/6BRSvIBNQnB68GuoXJRCnQ"
+# Optional. Saves a lookup and lets you choose what the show is called.
+name = "NPR News Now"
+# Put this show at the very top, before the pattern starts.
+pinned = true
+# How many of the newest episodes to include.
+# episodes = 1
+
+[[dailydrive.podcasts]]
+show = "https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1"
+
+# Where the songs come from. Your top tracks and playlists are music you
+# know; genres bring in music you may not. With genres set, about half the
+# songs come from each side.
+[dailydrive.music]
+# How many of your most played tracks to choose from. 0 turns this off.
+# top_tracks = 30
+
+# How far back "most played" looks: "short" (about 4 weeks), "medium"
+# (about 6 months) or "long" (about a year).
+# top_tracks_range = "short"
+
+# Playlists to take songs from.
+# playlists = ["https://open.spotify.com/playlist/another-playlist-id"]
+
+# Genres to discover music from.
+# genres = ["indie pop", "jazz"]
