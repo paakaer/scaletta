@@ -1,0 +1,19 @@
+[package]
+name = "scaletta"
+description = "A companion toolkit for Spotify."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+scaletta-core.workspace = true
+scaletta-dailydrive.workspace = true
+
+anyhow.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

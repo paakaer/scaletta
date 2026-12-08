@@ -1,0 +1,4 @@
+# Applies to everything started through cargo (`cargo run`, `cargo test`).
+[env]
+# Print a stack trace when the program panics.
+RUST_BACKTRACE = "1"
