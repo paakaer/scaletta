@@ -8,8 +8,8 @@ crate and its own subcommand.
 
 - `crates/scaletta`: the `scaletta` binary. It parses the command line and prints
   results; it holds no logic of its own.
-- `crates/scaletta-core`: shared by every feature. The data model today; Spotify login
-  and API client later.
+- `crates/scaletta-core`: shared by every feature. Data model, configuration, token
+  storage, the browser login and the Spotify API client (`SpotifyClient`).
 - `crates/scaletta-dailydrive`: Daily Drive decisions. Pure code: no network, no files.
 
 A new feature gets a `crates/scaletta-<feature>` crate and a subcommand in the binary.
@@ -24,6 +24,33 @@ cargo fmt --all
 ```
 
 All four must pass before committing.
+
+`cargo test` uses a local fake of Spotify (`mockito`) and needs no network. Checks
+against the real Spotify live in `crates/scaletta-core/tests/live.rs` and are skipped
+unless asked for:
+
+```bash
+cargo test -p scaletta-core --test live -- --ignored
+```
+
+Run them after changing `client.rs` or `auth.rs`. They need app credentials but no
+user login.
+
+## Configuration and credentials
+
+- Files live in one folder: `$SCALETTA_DIR` if set, otherwise the per-user
+  configuration folder (`~/.config/scaletta` on Linux). `config.toml` holds the app's
+  client ID and secret; `token.json` holds the user's login.
+- `SCALETTA_CLIENT_ID` and `SCALETTA_CLIENT_SECRET` override the file.
+- The app identifies itself to `accounts.spotify.com` with an `Authorization: Basic`
+  header. Keep it that way: in Claude Code cloud sessions on the `scaletta`
+  environment, the network proxy replaces that header with the real credentials. There,
+  set both variables to the placeholder `proxy-injected` and use a scratch folder for
+  `SCALETTA_DIR`.
+- The browser login cannot complete in a cloud session, because Spotify redirects to
+  `127.0.0.1` on the machine running the browser. Only calls that need no user (shows,
+  search, public playlists) can be made live from there. Anything needing a user token
+  is covered by tests against the fake.
 
 ## Git and pull requests
 
@@ -54,7 +81,12 @@ relying on them, because Spotify changed its API several times in 2026.
 
 - Playlist contents are read and written through `/v1/playlists/{id}/items` (GET, PUT,
   POST), at most 100 items per request. The older `/tracks` path was removed.
-- Search returns at most 10 results per request.
+- Search returns at most 10 results per request; asking for more is an error
+  (`Invalid limit`).
+- Reading a playlist accepts a `fields` filter, which shrinks a full page from about
+  150 KB to about 6 KB. With it, episodes come back with `artists: [{"name": null}]`.
+- A token for the app alone (client credentials) can read shows, search and public
+  playlists. Top tracks and writing playlists need a user login.
 - Redirect URIs must be `http://127.0.0.1:<port>/...` or HTTPS. `localhost` is refused.
 - Refresh tokens expire 180 days after the user logged in. A refresh may also return a
   new refresh token, which replaces the old one.
