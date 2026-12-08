@@ -1,6 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::Deserialize;
+
 /// A song, identified by its Spotify URI (`spotify:track:<id>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Track {
@@ -27,7 +29,11 @@ pub struct Show {
 }
 
 /// How far back Spotify looks when it ranks what the user plays most.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// In a settings file it is written as text (`"short"`); serde reads the
+/// text and hands it to `TryFrom<String>` below.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(try_from = "String")]
 pub enum TimeRange {
     /// About the last four weeks.
     #[default]
@@ -69,6 +75,14 @@ impl FromStr for TimeRange {
             "long" | "long_term" => Ok(TimeRange::Long),
             other => Err(format!("{other:?} is not one of short, medium, long")),
         }
+    }
+}
+
+impl TryFrom<String> for TimeRange {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
     }
 }
 

@@ -1,0 +1,61 @@
+use scaletta_core::{Episode, Result, Show, SpotifyClient, TimeRange, Track};
+
+/// The lookups Daily Drive needs from Spotify.
+///
+/// A trait is a set of functions a type promises to provide, much like an
+/// abstract base class made only of pure virtual functions. The planning
+/// code is written against this trait rather than against `SpotifyClient`,
+/// so the tests can hand it a stand-in that answers from memory. That checks
+/// the planning without any HTTP at all.
+pub trait Source {
+    fn show(&mut self, show: &str, market: Option<&str>) -> Result<Show>;
+
+    fn show_episodes(
+        &mut self,
+        show: &Show,
+        limit: u8,
+        market: Option<&str>,
+    ) -> Result<Vec<Episode>>;
+
+    fn top_tracks(&mut self, range: TimeRange, count: usize) -> Result<Vec<Track>>;
+
+    fn search_tracks(&mut self, query: &str, limit: u8, market: Option<&str>)
+    -> Result<Vec<Track>>;
+
+    fn playlist_tracks(&mut self, playlist: &str) -> Result<Vec<Track>>;
+}
+
+/// The real thing. `SpotifyClient` already has methods with these names, so
+/// each function just passes the call along. Writing `SpotifyClient::show`
+/// spells out that the client's own method is meant, not this trait's.
+impl Source for SpotifyClient {
+    fn show(&mut self, show: &str, market: Option<&str>) -> Result<Show> {
+        SpotifyClient::show(self, show, market)
+    }
+
+    fn show_episodes(
+        &mut self,
+        show: &Show,
+        limit: u8,
+        market: Option<&str>,
+    ) -> Result<Vec<Episode>> {
+        SpotifyClient::show_episodes(self, show, limit, market)
+    }
+
+    fn top_tracks(&mut self, range: TimeRange, count: usize) -> Result<Vec<Track>> {
+        SpotifyClient::top_tracks(self, range, count)
+    }
+
+    fn search_tracks(
+        &mut self,
+        query: &str,
+        limit: u8,
+        market: Option<&str>,
+    ) -> Result<Vec<Track>> {
+        SpotifyClient::search_tracks(self, query, limit, market)
+    }
+
+    fn playlist_tracks(&mut self, playlist: &str) -> Result<Vec<Track>> {
+        SpotifyClient::playlist_tracks(self, playlist)
+    }
+}
