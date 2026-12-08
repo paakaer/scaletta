@@ -1,8 +1,31 @@
-//! Shared building blocks for every scaletta feature.
+//! Shared building blocks for every scaletta feature: the data model,
+//! configuration, the Spotify login and the Spotify API client.
 //!
-//! Today this is only the data model. The Spotify login and API client will
-//! live here too, so that each feature crate can reuse them.
+//! How the pieces fit together:
+//!
+//! 1. [`Config::load`] reads which Spotify developer app to act as.
+//! 2. [`login`] sends the user through the browser once and returns a
+//!    [`UserToken`], which a [`TokenStore`] keeps on disk.
+//! 3. [`SpotifyClient`] makes the API requests, renewing the token as needed.
 
+mod auth;
+mod client;
+mod config;
+mod error;
+mod http;
+mod id;
+mod login;
 mod model;
+mod token;
 
-pub use model::{Episode, Item, Track};
+pub use auth::{ACCOUNTS_URL, Authenticator, SCOPES};
+pub use client::{API_URL, EPISODES_LIMIT_MAX, SEARCH_LIMIT_MAX, SpotifyClient};
+pub use config::{
+    Config, DEFAULT_REDIRECT_URI, ENV_CLIENT_ID, ENV_CLIENT_SECRET, ENV_DIR, Paths, SpotifyConfig,
+    parse_market,
+};
+pub use error::{Error, Result};
+pub use id::spotify_id;
+pub use login::login;
+pub use model::{Episode, Item, Show, TimeRange, Track};
+pub use token::{AppToken, LOGIN_LIFETIME_SECS, TokenStore, UserToken, unix_now};

@@ -17,8 +17,19 @@ scaletta-core = { path = "crates/scaletta-core" }
 scaletta-dailydrive = { path = "crates/scaletta-dailydrive" }
 
 anyhow = "1"
+base64 = "0.23"
 clap = { version = "4.6", features = ["derive"] }
+dirs = "7"
+getrandom = "0.4"
+mockito = "1.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
 thiserror = "2"
+toml = "1"
+# `platform-verifier` makes HTTPS trust the operating system's certificates.
+ureq = { version = "3.6", features = ["json", "platform-verifier"] }
+url = "2.5"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
