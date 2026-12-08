@@ -13,9 +13,11 @@ scaletta-core.workspace = true
 
 fastrand.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 toml.workspace = true
 
 [lints]

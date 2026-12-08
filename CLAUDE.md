@@ -12,8 +12,9 @@ crate and its own subcommand.
   storage, the browser login and the Spotify API client (`SpotifyClient`).
 - `crates/scaletta-dailydrive`: Daily Drive. Reads its `[dailydrive]` settings, asks
   Spotify for episodes and songs through the `Source` trait, and returns a `Plan`. It
-  never writes anywhere: the binary takes the plan and updates the playlist. Tests use
-  a stand-in `Source`, so they need no HTTP.
+  never writes to Spotify: the binary takes the plan and updates the playlist. The one
+  file it owns is `dailydrive-state.json` (what the last run wrote), which a podcast
+  refresh builds on. Tests use a stand-in `Source`, so they need no HTTP.
 
 A new feature gets a `crates/scaletta-<feature>` crate and a subcommand in the binary.
 Its settings go in its own table of `config.toml`, read with `Config::section`, so the

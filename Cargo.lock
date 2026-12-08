@@ -1203,6 +1203,8 @@ dependencies = [
  "fastrand",
  "scaletta-core",
  "serde",
+ "serde_json",
+ "tempfile",
  "thiserror",
  "toml",
 ]

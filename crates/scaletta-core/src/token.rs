@@ -1,12 +1,13 @@
 use std::fmt;
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::files::write_atomic;
 
 /// Spotify ends a login 180 days after the user approved it in the browser.
 /// Refreshing the access token does not extend this.
@@ -130,42 +131,13 @@ impl TokenStore {
     }
 
     /// Writes the token so that only the current user can read it.
-    ///
-    /// The data goes to a temporary file first and is then renamed into
-    /// place, so a crash halfway through cannot leave a broken token file.
     pub fn save(&self, token: &UserToken) -> Result<()> {
-        if let Some(folder) = self.path.parent() {
-            fs::create_dir_all(folder).map_err(|source| Error::File {
-                action: "create",
-                path: folder.to_path_buf(),
-                source,
-            })?;
-        }
-
         let json = serde_json::to_string_pretty(token).map_err(|error| Error::FileFormat {
             path: self.path.clone(),
             message: error.to_string(),
         })?;
-
-        let temporary = self.path.with_extension("json.tmp");
-        // Remove a leftover so the file is created fresh, with our permissions.
-        let _ = fs::remove_file(&temporary);
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-
-        let written = options
-            .open(&temporary)
-            .and_then(|mut file| {
-                file.write_all(json.as_bytes())?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&temporary, &self.path));
-        written.map_err(|source| self.file_error("write", source))
+        write_atomic(&self.path, json.as_bytes(), true)
+            .map_err(|source| self.file_error("write", source))
     }
 
     /// Forgets the login. Returns whether there was one.

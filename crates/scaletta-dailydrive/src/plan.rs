@@ -8,6 +8,7 @@ use crate::error::{Error, Result};
 use crate::mix::mix;
 use crate::select::select_music;
 use crate::source::Source;
+use crate::state::State;
 
 /// What a run decided to put in the playlist.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +38,65 @@ impl Plan {
     pub fn track_count(&self) -> usize {
         self.items.len() - self.episode_count()
     }
+
+    /// The URIs of the episodes, in playlist order.
+    pub fn episode_uris(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|item| matches!(item, Item::Episode(_)))
+            .map(|item| item.uri().to_string())
+            .collect()
+    }
+
+    /// The songs, in playlist order.
+    pub fn tracks(&self) -> Vec<Track> {
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Track(track) => Some(track.clone()),
+                Item::Episode(_) => None,
+            })
+            .collect()
+    }
+}
+
+/// What a podcast refresh found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refresh {
+    /// The shows have nothing newer than what the playlist already holds.
+    Unchanged { notes: Vec<String> },
+    /// There are newer episodes; this is the playlist with them swapped in.
+    Changed(Plan),
+}
+
+/// Looks for newer episodes and, if there are any, plans the playlist again
+/// with the songs of the last full run.
+///
+/// Rewriting a playlist can disturb someone who is listening to it, so
+/// nothing is planned when the episodes are the ones already there. The
+/// same goes for a moment when no episodes are found at all: a playlist
+/// that has podcasts is not replaced by one without.
+pub fn refresh_podcasts(
+    source: &mut impl Source,
+    settings: &DailyDriveConfig,
+    market: Option<&str>,
+    previous: &State,
+) -> Result<Refresh> {
+    let mut notes = Vec::new();
+    let (pinned, episodes) = gather_episodes(source, settings, market, &mut notes)?;
+
+    // Pinned episodes first, then the rest: the order `mix` puts them in.
+    let found: Vec<&str> = pinned
+        .iter()
+        .chain(&episodes)
+        .map(|episode| episode.uri.as_str())
+        .collect();
+    if found.is_empty() || found == previous.episode_uris {
+        return Ok(Refresh::Unchanged { notes });
+    }
+
+    let items = mix(pinned, episodes, previous.tracks.clone(), &settings.pattern);
+    Ok(Refresh::Changed(Plan { items, notes }))
 }
 
 /// Gathers episodes and songs and decides the playlist. Nothing is changed
@@ -423,6 +483,103 @@ mod tests {
 
         let error = run(&mut spotify, &table).unwrap_err();
         assert!(matches!(error, Error::Empty), "{error}");
+    }
+
+    /// The state a full run would have left: `episodes` in the playlist and
+    /// two saved songs.
+    fn state_with(episodes: &[&str]) -> State {
+        State {
+            episode_uris: episodes.iter().map(|uri| uri.to_string()).collect(),
+            tracks: vec![crate::state::tests::track(1), crate::state::tests::track(2)],
+            updated_at: 100,
+            music_chosen_at: 100,
+        }
+    }
+
+    fn refresh(spotify: &mut FakeSpotify, table: &str, previous: &State) -> Result<Refresh> {
+        let settings = parse(&format!("playlist = \"{PLAYLIST}\"\n{table}"))?;
+        refresh_podcasts(spotify, &settings, Some("IT"), previous)
+    }
+
+    fn two_shows() -> String {
+        format!(
+            "pattern = \"PM\"\n[[podcasts]]\nshow = \"{OTHER_SHOW}\"\nname = \"Talk\"\n\
+             [[podcasts]]\nshow = \"{SHOW}\"\nname = \"News\"\npinned = true"
+        )
+    }
+
+    #[test]
+    fn refresh_does_nothing_when_the_episodes_are_already_there() {
+        let mut spotify = FakeSpotify::default();
+        // Pinned first, then the rest, which is the order in the playlist.
+        let previous = state_with(&["News/e1", "Talk/e1"]);
+
+        let outcome = refresh(&mut spotify, &two_shows(), &previous).unwrap();
+        assert_eq!(outcome, Refresh::Unchanged { notes: vec![] });
+    }
+
+    #[test]
+    fn refresh_swaps_in_new_episodes_and_keeps_the_saved_songs() {
+        let mut spotify = FakeSpotify {
+            top_tracks_available: 50,
+            ..FakeSpotify::default()
+        };
+        let previous = state_with(&["News/an-older-episode", "Talk/e1"]);
+
+        let outcome = refresh(&mut spotify, &two_shows(), &previous).unwrap();
+        let Refresh::Changed(result) = outcome else {
+            panic!("expected a new plan, got {outcome:?}");
+        };
+
+        assert_eq!(uris(&result), ["News/e1", "Talk/e1", "saved1", "saved2"]);
+        // Only the shows were asked; no music was fetched.
+        assert_eq!(
+            spotify.calls,
+            [
+                format!("episodes {OTHER_SHOW} 1 Some(\"IT\")"),
+                format!("episodes {SHOW} 1 Some(\"IT\")"),
+            ]
+        );
+        // What gets remembered next: the new episodes, the same songs.
+        let next = State::after_refresh(&result, &previous, 900);
+        assert_eq!(next.episode_uris, ["News/e1", "Talk/e1"]);
+        assert_eq!(next.tracks, previous.tracks);
+        assert_eq!(next.music_chosen_at, 100);
+    }
+
+    #[test]
+    fn refresh_leaves_the_playlist_alone_when_no_episodes_are_found() {
+        let mut spotify = FakeSpotify {
+            silent_shows: vec![SHOW, OTHER_SHOW],
+            ..FakeSpotify::default()
+        };
+        let previous = state_with(&["News/e1", "Talk/e1"]);
+
+        let outcome = refresh(&mut spotify, &two_shows(), &previous).unwrap();
+        assert_eq!(
+            outcome,
+            Refresh::Unchanged {
+                notes: vec![
+                    "No episodes found for Talk.".to_string(),
+                    "No episodes found for News.".to_string(),
+                ]
+            }
+        );
+    }
+
+    #[test]
+    fn refresh_stops_on_a_failed_lookup() {
+        let mut spotify = FakeSpotify {
+            unknown_shows: vec![SHOW],
+            ..FakeSpotify::default()
+        };
+        let table = format!("[[podcasts]]\nshow = \"{SHOW}\"");
+
+        let error = refresh(&mut spotify, &table, &state_with(&["x"])).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Spotify answered 404: Resource not found"
+        );
     }
 
     #[test]

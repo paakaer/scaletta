@@ -54,6 +54,12 @@ impl Paths {
     pub fn token_file(&self) -> PathBuf {
         self.dir.join("token.json")
     }
+
+    /// A file of the given name in scaletta's folder. Features use this for
+    /// what they need to remember between runs.
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
 }
 
 /// The settings scaletta runs with.
@@ -346,5 +352,6 @@ mod tests {
         let paths = Paths::in_dir("/data/scaletta");
         assert_eq!(paths.config_file(), Path::new("/data/scaletta/config.toml"));
         assert_eq!(paths.token_file(), Path::new("/data/scaletta/token.json"));
+        assert_eq!(paths.file("x.json"), Path::new("/data/scaletta/x.json"));
     }
 }

@@ -7,8 +7,11 @@
 //! 3. [`select_music`] chooses the songs,
 //! 4. and [`mix`] decides the order, giving a [`Plan`].
 //!
-//! Nothing here writes to Spotify or to disk. The command-line program
-//! takes the plan and updates the playlist.
+//! Between full runs, [`refresh_podcasts`] swaps in newer episodes and keeps
+//! the songs, using the [`State`] the last run left in a [`StateStore`].
+//!
+//! Nothing here writes to Spotify. The command-line program takes the plan
+//! and updates the playlist.
 
 mod config;
 mod error;
@@ -17,14 +20,16 @@ mod pattern;
 mod plan;
 mod select;
 mod source;
+mod state;
 
 pub use config::{DailyDriveConfig, MusicConfig, PodcastConfig};
 pub use error::{Error, Result};
 pub use mix::mix;
 pub use pattern::{MixPattern, PatternError, Slot};
-pub use plan::{Plan, plan};
+pub use plan::{Plan, Refresh, plan, refresh_podcasts};
 pub use select::select_music;
 pub use source::Source;
+pub use state::{State, StateStore};
 
 /// The random number generator used for shuffling, re-exported so callers
 /// do not need their own dependency on it.
