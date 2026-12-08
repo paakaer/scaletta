@@ -6,7 +6,7 @@ use scaletta_history::{Period, Ranked, Store, StoredPlay, Summary};
 use crate::session;
 
 /// The file the listening history is kept in, inside scaletta's folder.
-const HISTORY_FILE: &str = "history.db";
+pub const HISTORY_FILE: &str = "history.db";
 
 #[derive(Debug, Subcommand)]
 pub enum HistoryCommand {

@@ -21,7 +21,13 @@ crate and its own subcommand.
   (`rusqlite` with `bundled`), so nothing needs installing. Its date arithmetic is in
   `time.rs`; there is no date library in the workspace.
 
+- `crates/scaletta-playlists`: small playlist builders, one module each. `rediscover`
+  picks all-time favourites that are no longer played; `capsule` saves a month's top
+  tracks to a playlist of its own and records which playlist belongs to which month.
+  Like Daily Drive, the crate only decides; the binary fetches and writes.
+
 A new feature gets a `crates/scaletta-<feature>` crate and a subcommand in the binary.
+A feature small enough to be one module can join `scaletta-playlists` instead.
 Its settings go in its own table of `config.toml`, read with `Config::section`, so the
 core crate does not need to know about it.
 
