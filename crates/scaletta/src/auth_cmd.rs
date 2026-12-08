@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::Subcommand;
 use scaletta_core::{Authenticator, Config, Paths, SCOPES, TokenStore, UserToken, login, unix_now};
 
@@ -14,7 +14,13 @@ pub enum AuthCommand {
     },
 
     /// Show whether you are logged in and for how much longer.
-    Status,
+    Status {
+        /// Count it as a failure when the login is missing, expired, or
+        /// expires within this many days. With `--notify`, a scheduled
+        /// check then warns you in time.
+        #[arg(long, value_name = "DAYS")]
+        fail_within: Option<u64>,
+    },
 
     /// Forget the saved login.
     Logout,
@@ -61,7 +67,16 @@ pub fn run(command: AuthCommand) -> Result<()> {
                 token.login_days_left(unix_now())
             );
         }
-        AuthCommand::Status => print!("{}", status(store.load()?.as_ref(), unix_now())),
+        AuthCommand::Status { fail_within } => {
+            let token = store.load()?;
+            let now = unix_now();
+            print!("{}", status(token.as_ref(), now));
+            if let Some(days) = fail_within {
+                if let Some(problem) = login_problem(token.as_ref(), now, days) {
+                    bail!(problem);
+                }
+            }
+        }
         AuthCommand::Logout => {
             if store.clear()? {
                 println!("Logged out. Removed {}", store.path().display());
@@ -71,6 +86,21 @@ pub fn run(command: AuthCommand) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Says what is wrong with the login if it is missing, over, or ends within
+/// `days`. Returns `None` when it has longer than that to run.
+fn login_problem(token: Option<&UserToken>, now: u64, days: u64) -> Option<String> {
+    let Some(token) = token else {
+        return Some("not logged in to Spotify; run `scaletta auth login`".to_string());
+    };
+    if now >= token.login_expires_at() {
+        return Some("the Spotify login has expired; run `scaletta auth login`".to_string());
+    }
+    let left = token.login_days_left(now);
+    (left <= days).then(|| {
+        format!("the Spotify login ends in {left} days; run `scaletta auth login` before then")
+    })
 }
 
 /// Describes the saved login in words.
@@ -148,6 +178,27 @@ mod tests {
             report,
             "The login has expired. Run `scaletta auth login`.\n"
         );
+    }
+
+    #[test]
+    fn a_login_with_time_left_is_no_problem() {
+        let token = token(SCOPES);
+        assert_eq!(login_problem(Some(&token), 30 * DAY, 7), None);
+        // 172 days in, 8 days are left: still fine for a 7-day warning.
+        assert_eq!(login_problem(Some(&token), 172 * DAY - 1, 7), None);
+    }
+
+    #[test]
+    fn a_login_about_to_end_missing_or_over_is_a_problem() {
+        let token = token(SCOPES);
+        let soon = login_problem(Some(&token), 175 * DAY, 7).unwrap();
+        assert!(soon.contains("ends in 5 days"), "{soon}");
+
+        let over = login_problem(Some(&token), 200 * DAY, 7).unwrap();
+        assert!(over.contains("has expired"), "{over}");
+
+        let missing = login_problem(None, 0, 7).unwrap();
+        assert!(missing.contains("not logged in"), "{missing}");
     }
 
     #[test]

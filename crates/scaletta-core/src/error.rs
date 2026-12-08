@@ -37,6 +37,12 @@ pub enum Error {
     #[error("the browser login did not complete: {0}")]
     Login(String),
 
+    #[error("could not send the notification through {channel}: {message}")]
+    Notify {
+        channel: &'static str,
+        message: String,
+    },
+
     #[error("{input:?} is not a two-letter country code such as IT")]
     InvalidMarket { input: String },
 

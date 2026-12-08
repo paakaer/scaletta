@@ -1177,6 +1177,9 @@ dependencies = [
  "clap",
  "scaletta-core",
  "scaletta-dailydrive",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

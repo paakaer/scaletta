@@ -16,6 +16,8 @@ This is an independent project and is not affiliated with Spotify.
   - A podcast refresh keeps the songs and only brings in newer episodes. It does
     nothing when there are none, so it can run every hour.
   - A dry run shows what would happen and changes nothing.
+- **Alerts.** A message on your phone when a scheduled run fails or the login is about
+  to expire, so a problem on a server does not go unnoticed.
 - **Lookups.** List a show's episodes, search for tracks, see your most played tracks,
   list a playlist. Useful for finding IDs and checking that the login works.
 
@@ -27,11 +29,12 @@ More is planned; see [Roadmap](#roadmap).
 2. [Connect it to Spotify](#connect-it-to-spotify)
 3. [Daily Drive](#daily-drive)
 4. [Run it on a server](#run-it-on-a-server)
-5. [Commands](#commands)
-6. [Where things are kept](#where-things-are-kept)
-7. [If something fails](#if-something-fails)
-8. [Roadmap](#roadmap)
-9. [Development](#development)
+5. [Alerts](#alerts)
+6. [Commands](#commands)
+7. [Where things are kept](#where-things-are-kept)
+8. [If something fails](#if-something-fails)
+9. [Roadmap](#roadmap)
+10. [Development](#development)
 
 ## Install
 
@@ -243,13 +246,18 @@ as `songs` or the music sources, do a full run to apply them.
 scaletta is a single file that starts, does its work and exits. It needs no container
 and no service: the system's scheduler runs it.
 
-On Linux, `crontab -e` opens your schedule. These two lines choose new songs every
-morning at 04:00 and look for newer episodes at five past every hour:
+On Linux, `crontab -e` opens your schedule. These lines choose new songs every morning
+at 04:00, look for newer episodes at five past every hour, and check the login every
+morning at 09:00:
 
 ```text
-0 4 * * * /usr/local/bin/scaletta dailydrive run >> $HOME/scaletta.log 2>&1
-5 * * * * /usr/local/bin/scaletta dailydrive run --podcasts-only >> $HOME/scaletta.log 2>&1
+0 4 * * * /usr/local/bin/scaletta --notify dailydrive run >> $HOME/scaletta.log 2>&1
+5 * * * * /usr/local/bin/scaletta --notify dailydrive run --podcasts-only >> $HOME/scaletta.log 2>&1
+0 9 * * * /usr/local/bin/scaletta --notify auth status --fail-within 7 >> $HOME/scaletta.log 2>&1
 ```
+
+`--notify` sends you a message when the command fails; set it up under
+[Alerts](#alerts) first, or leave the option out.
 
 If you built it yourself, the program is at `$HOME/.cargo/bin/scaletta` instead.
 
@@ -259,11 +267,61 @@ Things to know:
   `date` shows what the server thinks the time is.
 - **Different minutes.** Keep the two jobs on different minutes, as above, so they
   never run at once.
-- **The login expires.** After 180 days the log shows
-  `the Spotify login has expired`, and nothing else tells you. Run `scaletta auth login`
-  again; `scaletta auth status` tells you ahead of time.
+- **The login expires.** After 180 days every run fails with
+  `the Spotify login has expired`, until you run `scaletta auth login` again. The third
+  line above warns you a week ahead.
 - **The same user.** Schedule the jobs as the user who ran `scaletta auth login`,
   because the login is kept in that user's folder.
+
+## Alerts
+
+A scheduled run has nobody watching it. With alerts set up, scaletta sends you a
+message when a command started with `--notify` fails. Two services are supported, both
+free; use either or both.
+
+### ntfy
+
+[ntfy](https://ntfy.sh) needs no account. Install its app on your phone, subscribe to a
+topic name you make up, and put the same name in `config.toml`:
+
+```toml
+[notify]
+ntfy = "https://ntfy.sh/scaletta-a-long-name-only-you-know"
+```
+
+Anyone who knows the topic name can read what is sent to it, so make it long and
+random. The messages hold the command that failed and its error text, never your
+secrets.
+
+### Telegram
+
+1. In Telegram, talk to **@BotFather**, send `/newbot` and follow it. It gives you a
+   token.
+2. Send any message to your new bot.
+3. Open `https://api.telegram.org/bot<token>/getUpdates` in a browser, with your token
+   in place of `<token>`, and find `"chat":{"id":` followed by a number.
+
+```toml
+[notify.telegram]
+bot_token = "123456:the-token-from-botfather"
+chat_id = "123456789"
+```
+
+### Try it
+
+```bash
+scaletta notify test
+```
+
+### What triggers an alert
+
+- **A failed command**, when it was started with `--notify`. The option can go before
+  or after the command: `scaletta --notify dailydrive run`.
+- **A login about to expire**: `scaletta --notify auth status --fail-within 7` fails,
+  and so alerts, when the login is missing, has expired, or expires within 7 days.
+
+The same alert is not repeated for 12 hours, so an hourly job that keeps failing does
+not message you every hour. A different error is sent at once.
 
 ## Commands
 
@@ -273,6 +331,7 @@ Every command explains itself with `--help`.
 |---|---|---|
 | `scaletta auth login` | Logs in through the browser. | No |
 | `scaletta auth status` | Says whether you are logged in and for how much longer. | No |
+| `scaletta auth status --fail-within <days>` | The same, but fails when the login ends within that many days. | No |
 | `scaletta auth logout` | Forgets the saved login. | No |
 | `scaletta dailydrive run` | Builds the playlist and replaces its contents. | **Yes** |
 | `scaletta dailydrive run --dry-run` | Shows the playlist it would build. | No |
@@ -282,6 +341,9 @@ Every command explains itself with `--help`.
 | `scaletta spotify search <query>` | Searches for tracks. | No |
 | `scaletta spotify top-tracks` | Lists your most played tracks. | No |
 | `scaletta spotify playlist <playlist>` | Lists the songs in a playlist. | No |
+| `scaletta notify test` | Sends a test message to your alert channels. | No |
+
+Any command also takes `--notify`, which sends an alert if it fails.
 
 ## Where things are kept
 
@@ -300,6 +362,7 @@ Set the environment variable `SCALETTA_DIR` to use a different one.
 | `config.toml` | Your settings, including the app's secret. | You |
 | `token.json` | The Spotify login. Readable only by you. | `scaletta auth login` |
 | `dailydrive-state.json` | What the last Daily Drive run put in the playlist. | `scaletta dailydrive run` |
+| `last-alert.json` | The last alert sent, so it is not repeated at once. | `--notify` |
 
 Treat the first two like passwords.
 
@@ -311,6 +374,8 @@ Treat the first two like passwords.
 | `not logged in to Spotify` | Run `scaletta auth login`. |
 | `the Spotify login has expired or was revoked` | Run `scaletta auth login` again. |
 | `Daily Drive is not set up yet` | Add a `[dailydrive]` section to `config.toml`. |
+| `no notification channel is set up` | Add a `[notify]` section; see [Alerts](#alerts). |
+| `could not send the notification through ...` | Check the topic address or the bot token and chat ID, then run `scaletta notify test`. |
 | `Spotify answered 403: User not registered in the Developer Dashboard` | On the app's settings page, add your Spotify account under User Management. |
 | The browser shows `INVALID_CLIENT: Invalid redirect URI` | The redirect URI in the dashboard and in `config.toml` must be identical. |
 | After logging in on a server, the browser cannot reach `127.0.0.1` | The SSH connection was made without `-L 8888:127.0.0.1:8888`. See [step 3](#3-log-in). |
@@ -319,7 +384,6 @@ Treat the first two like passwords.
 
 Planned, roughly in this order:
 
-- **Alerts**: a message when a scheduled run fails or the login is about to expire.
 - **Listening history**: Spotify only shows your last 50 plays. Recording them on a
   schedule keeps everything, for statistics whenever you want them.
 - **Forgotten favourites**: a playlist of all-time favourites you have not played
