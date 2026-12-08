@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 scaletta-core.workspace = true
 scaletta-dailydrive.workspace = true
+scaletta-history.workspace = true
 
 anyhow.workspace = true
 clap.workspace = true

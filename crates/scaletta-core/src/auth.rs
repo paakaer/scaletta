@@ -18,7 +18,11 @@ pub const SCOPES: &[&str] = &[
     "playlist-modify-private",
     "playlist-modify-public",
     "user-top-read",
+    SCOPE_RECENTLY_PLAYED,
 ];
+
+/// Lets scaletta see the tracks the user played last.
+pub const SCOPE_RECENTLY_PLAYED: &str = "user-read-recently-played";
 
 /// Talks to Spotify's account service on behalf of one developer app.
 #[derive(Clone)]
