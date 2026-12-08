@@ -16,6 +16,9 @@ This is an independent project and is not affiliated with Spotify.
   - A podcast refresh keeps the songs and only brings in newer episodes. It does
     nothing when there are none, so it can run every hour.
   - A dry run shows what would happen and changes nothing.
+- **Listening history.** Spotify shows only the last 50 tracks you played. scaletta
+  records them on a schedule and keeps them all, so you can ask for your top tracks and
+  artists of any month or year, whenever you like.
 - **Alerts.** A message on your phone when a scheduled run fails or the login is about
   to expire, so a problem on a server does not go unnoticed.
 - **Lookups.** List a show's episodes, search for tracks, see your most played tracks,
@@ -28,13 +31,14 @@ More is planned; see [Roadmap](#roadmap).
 1. [Install](#install)
 2. [Connect it to Spotify](#connect-it-to-spotify)
 3. [Daily Drive](#daily-drive)
-4. [Run it on a server](#run-it-on-a-server)
-5. [Alerts](#alerts)
-6. [Commands](#commands)
-7. [Where things are kept](#where-things-are-kept)
-8. [If something fails](#if-something-fails)
-9. [Roadmap](#roadmap)
-10. [Development](#development)
+4. [Listening history](#listening-history)
+5. [Run it on a server](#run-it-on-a-server)
+6. [Alerts](#alerts)
+7. [Commands](#commands)
+8. [Where things are kept](#where-things-are-kept)
+9. [If something fails](#if-something-fails)
+10. [Roadmap](#roadmap)
+11. [Development](#development)
 
 ## Install
 
@@ -241,18 +245,85 @@ Before any full run has happened it behaves like a full run.
 A podcast refresh reuses the saved songs as they are, so after changing settings such
 as `songs` or the music sources, do a full run to apply them.
 
+## Listening history
+
+Spotify remembers only the last 50 tracks you played. Asking for them regularly and
+keeping every answer builds a history that Spotify itself does not give you.
+
+### Record it
+
+```bash
+scaletta history sync
+```
+
+This fetches your latest plays and adds the ones not yet on record. Run it every hour
+(the schedule below does): with more than 50 plays between two runs, the oldest are
+lost, and scaletta tells you when that may have happened.
+
+What you played before the first sync cannot be recovered, so the sooner it starts
+running the better.
+
+If you logged in before this feature existed, the login lacks the permission it needs.
+`scaletta auth status` says so; run `scaletta auth login` again.
+
+### Look at it
+
+```bash
+scaletta history stats
+```
+
+```text
+The last 30 days (times in UTC)
+  412 plays of 187 different tracks by 96 artists
+  About 23 hours 40 minutes of music, counting every track at full length
+  First play 2026-11-09, last play 2026-12-08
+
+Top tracks
+  1. Certe notti — Ligabue  (17 plays)
+  ...
+
+Top artists
+  1. Ligabue  (42 plays)
+  ...
+```
+
+| Option | Covers |
+|---|---|
+| `--days 7` | The last 7 days. Without any option: the last 30. |
+| `--month 2026-12` | One month. |
+| `--year 2026` | One year. |
+| `--all` | Everything on record. |
+| `--top 20` | Lists 20 tracks and artists instead of 10. |
+
+To see the latest plays on record:
+
+```bash
+scaletta history recent
+```
+
+Things to know:
+
+- **Music only.** Spotify does not report podcast episodes here.
+- **Full lengths.** Spotify says which track was played, not how much of it. The
+  listening time counts each play at the track's full length.
+- **Every credited artist counts.** A track by two artists is a play for both.
+- **UTC.** Days and months begin at midnight UTC.
+- **It is one file.** The history is `history.db` in scaletta's folder, an SQLite
+  database that any SQLite tool can open. Copy that file to back the history up.
+
 ## Run it on a server
 
 scaletta is a single file that starts, does its work and exits. It needs no container
 and no service: the system's scheduler runs it.
 
 On Linux, `crontab -e` opens your schedule. These lines choose new songs every morning
-at 04:00, look for newer episodes at five past every hour, and check the login every
-morning at 09:00:
+at 04:00, look for newer episodes at five past every hour, record what you played at
+35 past every hour, and check the login every morning at 09:00:
 
 ```text
 0 4 * * * /usr/local/bin/scaletta --notify dailydrive run >> $HOME/scaletta.log 2>&1
 5 * * * * /usr/local/bin/scaletta --notify dailydrive run --podcasts-only >> $HOME/scaletta.log 2>&1
+35 * * * * /usr/local/bin/scaletta --notify history sync >> $HOME/scaletta.log 2>&1
 0 9 * * * /usr/local/bin/scaletta --notify auth status --fail-within 7 >> $HOME/scaletta.log 2>&1
 ```
 
@@ -265,8 +336,8 @@ Things to know:
 
 - **Time zone.** Times are in the server's own time zone, and most servers run on UTC.
   `date` shows what the server thinks the time is.
-- **Different minutes.** Keep the two jobs on different minutes, as above, so they
-  never run at once.
+- **Different minutes.** Keep the jobs on different minutes, as above, so they never
+  run at once.
 - **The login expires.** After 180 days every run fails with
   `the Spotify login has expired`, until you run `scaletta auth login` again. The third
   line above warns you a week ahead.
@@ -341,6 +412,9 @@ Every command explains itself with `--help`.
 | `scaletta spotify search <query>` | Searches for tracks. | No |
 | `scaletta spotify top-tracks` | Lists your most played tracks. | No |
 | `scaletta spotify playlist <playlist>` | Lists the songs in a playlist. | No |
+| `scaletta history sync` | Records the tracks you played last. | No |
+| `scaletta history stats` | Shows totals, top tracks and top artists for a period. | No |
+| `scaletta history recent` | Lists the latest plays on record. | No |
 | `scaletta notify test` | Sends a test message to your alert channels. | No |
 
 Any command also takes `--notify`, which sends an alert if it fails.
@@ -362,6 +436,7 @@ Set the environment variable `SCALETTA_DIR` to use a different one.
 | `config.toml` | Your settings, including the app's secret. | You |
 | `token.json` | The Spotify login. Readable only by you. | `scaletta auth login` |
 | `dailydrive-state.json` | What the last Daily Drive run put in the playlist. | `scaletta dailydrive run` |
+| `history.db` | Every play recorded so far. Readable only by you. | `scaletta history sync` |
 | `last-alert.json` | The last alert sent, so it is not repeated at once. | `--notify` |
 
 Treat the first two like passwords.
@@ -374,6 +449,7 @@ Treat the first two like passwords.
 | `not logged in to Spotify` | Run `scaletta auth login`. |
 | `the Spotify login has expired or was revoked` | Run `scaletta auth login` again. |
 | `Daily Drive is not set up yet` | Add a `[dailydrive]` section to `config.toml`. |
+| `this login does not include the permission ...` | The login is older than the feature. Run `scaletta auth login` again. |
 | `no notification channel is set up` | Add a `[notify]` section; see [Alerts](#alerts). |
 | `could not send the notification through ...` | Check the topic address or the bot token and chat ID, then run `scaletta notify test`. |
 | `Spotify answered 403: User not registered in the Developer Dashboard` | On the app's settings page, add your Spotify account under User Management. |
@@ -384,8 +460,6 @@ Treat the first two like passwords.
 
 Planned, roughly in this order:
 
-- **Listening history**: Spotify only shows your last 50 plays. Recording them on a
-  schedule keeps everything, for statistics whenever you want them.
 - **Forgotten favourites**: a playlist of all-time favourites you have not played
   lately.
 - **Monthly time capsule**: each month's most played tracks saved to their own
@@ -400,6 +474,7 @@ The repository is a Cargo workspace.
 | `crates/scaletta` | The `scaletta` command-line program. One subcommand per feature. |
 | `crates/scaletta-core` | Shared pieces: data model, configuration, Spotify login and API client. |
 | `crates/scaletta-dailydrive` | Daily Drive. |
+| `crates/scaletta-history` | Listening history: the database and the statistics. |
 
 ```bash
 cargo build

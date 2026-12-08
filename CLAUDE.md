@@ -16,6 +16,11 @@ crate and its own subcommand.
   file it owns is `dailydrive-state.json` (what the last run wrote), which a podcast
   refresh builds on. Tests use a stand-in `Source`, so they need no HTTP.
 
+- `crates/scaletta-history`: listening history. An SQLite file (`history.db`) holding
+  one row per play, and the queries behind the statistics. SQLite is compiled in
+  (`rusqlite` with `bundled`), so nothing needs installing. Its date arithmetic is in
+  `time.rs`; there is no date library in the workspace.
+
 A new feature gets a `crates/scaletta-<feature>` crate and a subcommand in the binary.
 Its settings go in its own table of `config.toml`, read with `Config::section`, so the
 core crate does not need to know about it.
