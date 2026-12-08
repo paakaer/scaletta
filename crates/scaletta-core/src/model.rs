@@ -9,6 +9,12 @@ pub struct Track {
     pub uri: String,
     pub name: String,
     pub artists: Vec<String>,
+    /// The code of the recording itself (ISRC), when Spotify gives one. The
+    /// same recording can appear as several tracks, on a single and on an
+    /// album for example; they share this code. Left out of saved files
+    /// when absent, and read as absent from files saved before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isrc: Option<String>,
 }
 
 /// A podcast episode, identified by its Spotify URI (`spotify:episode:<id>`).
@@ -18,6 +24,10 @@ pub struct Episode {
     pub name: String,
     /// Name of the podcast the episode belongs to.
     pub show: String,
+    /// Whether the user has listened to it to the end. Spotify only says so
+    /// for a logged-in user who granted the playback position permission;
+    /// otherwise this is `false`.
+    pub finished: bool,
 }
 
 /// One time a track was played.
@@ -154,6 +164,7 @@ mod tests {
             uri: "spotify:track:1".to_string(),
             name: "Song".to_string(),
             artists: artists.iter().map(|a| a.to_string()).collect(),
+            isrc: None,
         })
     }
 
@@ -178,6 +189,7 @@ mod tests {
             uri: "spotify:episode:1".to_string(),
             name: "Morning news".to_string(),
             show: "Daily Brief".to_string(),
+            finished: false,
         });
         assert_eq!(episode.to_string(), "[Daily Brief] Morning news");
         assert_eq!(episode.uri(), "spotify:episode:1");

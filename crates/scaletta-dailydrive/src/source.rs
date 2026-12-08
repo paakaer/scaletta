@@ -10,12 +10,18 @@ use scaletta_core::{Episode, Result, Show, SpotifyClient, TimeRange, Track};
 pub trait Source {
     fn show(&mut self, show: &str, market: Option<&str>) -> Result<Show>;
 
+    /// Episodes of a show, newest first, skipping the `offset` newest.
     fn show_episodes(
         &mut self,
         show: &Show,
         limit: u8,
+        offset: usize,
         market: Option<&str>,
     ) -> Result<Vec<Episode>>;
+
+    /// Whether `Episode::finished` can be trusted. Without a login that
+    /// allows it, Spotify reports every episode as unfinished.
+    fn knows_finished_episodes(&self) -> bool;
 
     fn top_tracks(&mut self, range: TimeRange, count: usize) -> Result<Vec<Track>>;
 
@@ -37,9 +43,14 @@ impl Source for SpotifyClient {
         &mut self,
         show: &Show,
         limit: u8,
+        offset: usize,
         market: Option<&str>,
     ) -> Result<Vec<Episode>> {
-        SpotifyClient::show_episodes(self, show, limit, market)
+        SpotifyClient::show_episodes(self, show, limit, offset, market)
+    }
+
+    fn knows_finished_episodes(&self) -> bool {
+        SpotifyClient::knows_finished_episodes(self)
     }
 
     fn top_tracks(&mut self, range: TimeRange, count: usize) -> Result<Vec<Track>> {

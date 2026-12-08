@@ -149,6 +149,7 @@ mod tests {
                 uri: name.to_string(),
                 name: format!("Song {name}"),
                 artists: vec![],
+                isrc: None,
             })
             .collect()
     }

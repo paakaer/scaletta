@@ -131,11 +131,13 @@ mod tests {
                 uri: "a".to_string(),
                 name: "Song".to_string(),
                 artists: vec!["Ann".to_string(), "Bob".to_string()],
+                isrc: None,
             },
             Track {
                 uri: "b".to_string(),
                 name: "Instrumental".to_string(),
                 artists: vec![],
+                isrc: None,
             },
         ];
         assert_eq!(
@@ -167,6 +169,7 @@ mod tests {
                 uri: uri.to_string(),
                 name: uri.to_string(),
                 artists: vec![],
+                isrc: None,
             },
             album: None,
             duration_ms: 1,

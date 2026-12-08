@@ -85,6 +85,19 @@ impl FromStr for YearMonth {
     }
 }
 
+/// A moment written out in UTC, for example `2026-12-08 19:04 UTC`.
+/// `unix_secs` is seconds since 1970.
+pub fn format_utc(unix_secs: u64) -> String {
+    let days = i64::try_from(unix_secs / 86_400).unwrap_or(i64::MAX / 2);
+    let (year, month, day) = civil_from_days(days);
+    let seconds_today = unix_secs % 86_400;
+    format!(
+        "{year}-{month:02}-{day:02} {:02}:{:02} UTC",
+        seconds_today / 3_600,
+        seconds_today % 3_600 / 60
+    )
+}
+
 /// The date that lies `days` days after 1970-01-01, as year, month and day.
 ///
 /// The reverse of [`days_from_civil`], also by Howard Hinnant.
@@ -233,6 +246,12 @@ mod tests {
         for text in ["2026", "2026-13", "2026-00", "26-12", "2026-1", "december"] {
             assert!(text.parse::<YearMonth>().is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn writes_a_moment_out_in_utc() {
+        assert_eq!(format_utc(1_796_756_651), "2026-12-08 19:04 UTC");
+        assert_eq!(format_utc(0), "1970-01-01 00:00 UTC");
     }
 
     #[test]

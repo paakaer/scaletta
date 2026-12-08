@@ -28,6 +28,12 @@ pub struct DailyDriveConfig {
     #[serde(default = "default_shuffle")]
     pub shuffle: bool,
 
+    /// After each update, write a line into the playlist's description
+    /// saying what it holds and when it was updated. This replaces whatever
+    /// description the playlist had.
+    #[serde(default = "default_describe")]
+    pub describe: bool,
+
     /// The shows to take episodes from, in playlist order.
     #[serde(default)]
     pub podcasts: Vec<PodcastConfig>,
@@ -54,6 +60,61 @@ pub struct PodcastConfig {
     /// Meant for a news briefing.
     #[serde(default)]
     pub pinned: bool,
+
+    /// Which episodes to take.
+    #[serde(default)]
+    pub mode: EpisodeMode,
+
+    /// For `oldest_unplayed`: how many of the newest episodes to look
+    /// through for unfinished ones.
+    #[serde(default = "default_scan_limit")]
+    pub scan_limit: u16,
+
+    /// For `alternate_if_finished`: shows to fall back on, in order.
+    #[serde(default)]
+    pub alternates: Vec<AlternateConfig>,
+}
+
+/// How episodes are chosen from a show. Written in the settings as
+/// `newest`, `oldest_unplayed` or `alternate_if_finished`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EpisodeMode {
+    /// The newest episodes. Right for news.
+    #[default]
+    Newest,
+    /// The oldest episodes not yet heard to the end. Right for a show you
+    /// are working through in order.
+    OldestUnplayed,
+    /// The newest episode, unless you have finished it. In that case the
+    /// newest unfinished episode of the first alternate show that has one.
+    AlternateIfFinished,
+}
+
+impl EpisodeMode {
+    /// Whether the mode depends on knowing which episodes were finished.
+    pub fn needs_finished_episodes(self) -> bool {
+        self != EpisodeMode::Newest
+    }
+
+    /// The name used in the settings file.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EpisodeMode::Newest => "newest",
+            EpisodeMode::OldestUnplayed => "oldest_unplayed",
+            EpisodeMode::AlternateIfFinished => "alternate_if_finished",
+        }
+    }
+}
+
+/// One entry of a podcast's `alternates`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlternateConfig {
+    /// The show: its ID, share link or URI.
+    pub show: String,
+    /// What to call the show in listings. Looked up on Spotify when left out.
+    pub name: Option<String>,
 }
 
 /// The `[dailydrive.music]` table: where songs come from.
@@ -76,6 +137,20 @@ pub struct MusicConfig {
 
     /// Genres to search for, for example `indie pop`.
     pub genres: Vec<String>,
+
+    /// How the songs are divided among the three sources. Without it, every
+    /// source that is switched on gets an equal share.
+    pub shares: Option<SharesConfig>,
+}
+
+/// The `[dailydrive.music.shares]` table. The numbers are weights: `35`,
+/// `35`, `30` and `7`, `7`, `6` mean the same. A source left out gets none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SharesConfig {
+    pub top_tracks: u32,
+    pub playlists: u32,
+    pub genres: u32,
 }
 
 fn default_songs() -> usize {
@@ -90,6 +165,14 @@ fn default_episodes() -> u8 {
     1
 }
 
+fn default_describe() -> bool {
+    true
+}
+
+fn default_scan_limit() -> u16 {
+    50
+}
+
 /// With `#[serde(default)]` on the struct, a key missing from the file takes
 /// its value from here.
 impl Default for MusicConfig {
@@ -99,7 +182,32 @@ impl Default for MusicConfig {
             top_tracks_range: TimeRange::Short,
             playlists: Vec::new(),
             genres: Vec::new(),
+            shares: None,
         }
+    }
+}
+
+impl MusicConfig {
+    /// The weight of each source, in the order top tracks, playlists,
+    /// genres. A source that is switched off weighs nothing, whatever
+    /// `shares` says.
+    pub fn weights(&self) -> [u32; 3] {
+        let switched_on = [
+            self.top_tracks > 0,
+            !self.playlists.is_empty(),
+            !self.genres.is_empty(),
+        ];
+        let wanted = match self.shares {
+            Some(shares) => [shares.top_tracks, shares.playlists, shares.genres],
+            None => [1, 1, 1],
+        };
+        [0, 1, 2].map(|source| {
+            if switched_on[source] {
+                wanted[source]
+            } else {
+                0
+            }
+        })
     }
 }
 
@@ -125,6 +233,37 @@ impl DailyDriveConfig {
                     podcast.show
                 )));
             }
+            if !(1..=500).contains(&podcast.scan_limit) {
+                return Err(Error::Config(format!(
+                    "`scan_limit` for show {:?} must be between 1 and 500",
+                    podcast.show
+                )));
+            }
+            for alternate in &podcast.alternates {
+                spotify_id(&alternate.show, "show")?;
+            }
+            let alternating = podcast.mode == EpisodeMode::AlternateIfFinished;
+            if !alternating && !podcast.alternates.is_empty() {
+                return Err(Error::Config(format!(
+                    "show {:?} lists alternates, which are only used with \
+                     mode = \"alternate_if_finished\"",
+                    podcast.show
+                )));
+            }
+            if alternating && podcast.episodes != 1 {
+                return Err(Error::Config(format!(
+                    "show {:?} uses mode = \"alternate_if_finished\", which takes \
+                     one episode; remove `episodes` or set it to 1",
+                    podcast.show
+                )));
+            }
+        }
+        if self.music.shares.is_some() && self.music.weights() == [0, 0, 0] {
+            return Err(Error::Config(
+                "[dailydrive.music.shares] gives no weight to any source that is \
+                 switched on"
+                    .to_string(),
+            ));
         }
         for playlist in &self.music.playlists {
             spotify_id(playlist, "playlist")?;
@@ -169,9 +308,80 @@ pub(crate) mod tests {
         assert_eq!(settings.pattern.to_string(), "PMMMM");
         assert_eq!(settings.songs, 19);
         assert!(settings.shuffle);
+        assert!(settings.describe);
         assert!(settings.podcasts.is_empty());
         assert_eq!(settings.music, MusicConfig::default());
         assert_eq!(settings.music.top_tracks, 30);
+        // Only top tracks are switched on, so they carry all the weight.
+        assert_eq!(settings.music.weights(), [1, 0, 0]);
+    }
+
+    #[test]
+    fn reads_episode_modes_and_alternates() {
+        let settings = parse(&format!(
+            r#"
+            playlist = "{PLAYLIST}"
+            describe = false
+
+            [[podcasts]]
+            show = "{SHOW}"
+
+            [[podcasts]]
+            show = "{SHOW}"
+            mode = "oldest_unplayed"
+            scan_limit = 120
+            episodes = 2
+
+            [[podcasts]]
+            show = "{SHOW}"
+            mode = "alternate_if_finished"
+            alternates = [
+                {{ show = "6z4NLXyHPga1UmSJsPK7G1", name = "Backup" }},
+                {{ show = "spotify:show:3IM0lmZxpFAY7CwMuv9H4g" }},
+            ]
+            "#
+        ))
+        .unwrap();
+
+        assert!(!settings.describe);
+        assert_eq!(settings.podcasts[0].mode, EpisodeMode::Newest);
+        assert_eq!(settings.podcasts[0].scan_limit, 50);
+        assert_eq!(settings.podcasts[1].mode, EpisodeMode::OldestUnplayed);
+        assert_eq!(settings.podcasts[1].scan_limit, 120);
+        assert_eq!(settings.podcasts[2].mode, EpisodeMode::AlternateIfFinished);
+        assert_eq!(settings.podcasts[2].alternates.len(), 2);
+        assert_eq!(
+            settings.podcasts[2].alternates[0].name.as_deref(),
+            Some("Backup")
+        );
+        assert_eq!(settings.podcasts[2].alternates[1].name, None);
+    }
+
+    #[test]
+    fn shares_weigh_only_the_sources_that_are_switched_on() {
+        let music = |table: &str| {
+            parse(&format!("playlist = \"{PLAYLIST}\"\n{table}"))
+                .unwrap()
+                .music
+        };
+
+        // No shares given: equal weight for what is switched on.
+        let all_three = format!("[music]\nplaylists = [\"{PLAYLIST}\"]\ngenres = [\"jazz\"]");
+        assert_eq!(music(&all_three).weights(), [1, 1, 1]);
+        assert_eq!(music("[music]\ngenres = [\"jazz\"]").weights(), [1, 0, 1]);
+        assert_eq!(
+            music("[music]\ntop_tracks = 0\ngenres = [\"jazz\"]").weights(),
+            [0, 0, 1]
+        );
+
+        // Shares given: used as written, except for sources that are off.
+        let shared = format!(
+            "[music]\nplaylists = [\"{PLAYLIST}\"]\ngenres = [\"jazz\"]\n\
+             [music.shares]\ntop_tracks = 35\nplaylists = 35\ngenres = 30"
+        );
+        assert_eq!(music(&shared).weights(), [35, 35, 30]);
+        let no_playlists = "[music]\ngenres = [\"jazz\"]\n[music.shares]\ntop_tracks = 2\nplaylists = 5\ngenres = 1";
+        assert_eq!(music(no_playlists).weights(), [2, 0, 1]);
     }
 
     #[test]
@@ -251,6 +461,47 @@ pub(crate) mod tests {
             (
                 &format!("playlist = \"{PLAYLIST}\"\nsongs = 0"),
                 "would be empty",
+            ),
+            (
+                &format!(
+                    "playlist = \"{PLAYLIST}\"\n[[podcasts]]\nshow = \"{SHOW}\"\nmode = \"random\""
+                ),
+                "unknown variant",
+            ),
+            (
+                &format!(
+                    "playlist = \"{PLAYLIST}\"\n[[podcasts]]\nshow = \"{SHOW}\"\nscan_limit = 0"
+                ),
+                "between 1 and 500",
+            ),
+            (
+                &format!(
+                    "playlist = \"{PLAYLIST}\"\n[[podcasts]]\nshow = \"{SHOW}\"\n\
+                     alternates = [{{ show = \"{SHOW}\" }}]"
+                ),
+                "only used with",
+            ),
+            (
+                &format!(
+                    "playlist = \"{PLAYLIST}\"\n[[podcasts]]\nshow = \"{SHOW}\"\n\
+                     mode = \"alternate_if_finished\"\nepisodes = 2"
+                ),
+                "takes one episode",
+            ),
+            (
+                &format!(
+                    "playlist = \"{PLAYLIST}\"\n[[podcasts]]\nshow = \"{SHOW}\"\n\
+                     mode = \"alternate_if_finished\"\nalternates = [{{ show = \"nope/x\" }}]"
+                ),
+                "show ID",
+            ),
+            (
+                &format!("playlist = \"{PLAYLIST}\"\n[music.shares]\ngenres = 5"),
+                "no weight",
+            ),
+            (
+                &format!("playlist = \"{PLAYLIST}\"\n[music.shares]\ntop = 5"),
+                "unknown field",
             ),
         ];
         for (table, expected) in cases {

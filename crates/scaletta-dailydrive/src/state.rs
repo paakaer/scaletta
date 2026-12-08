@@ -113,6 +113,7 @@ pub(crate) mod tests {
             uri: format!("saved{n}"),
             name: format!("Saved song {n}"),
             artists: vec!["Artist".to_string()],
+            isrc: None,
         }
     }
 
@@ -123,6 +124,7 @@ pub(crate) mod tests {
                     uri: "e1".to_string(),
                     name: "Episode".to_string(),
                     show: "Show".to_string(),
+                    finished: false,
                 }),
                 Item::Track(track(1)),
                 Item::Track(track(2)),
