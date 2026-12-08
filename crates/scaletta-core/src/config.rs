@@ -115,21 +115,50 @@ struct SpotifySection {
     market: Option<String>,
 }
 
+/// Reads the settings file as text. Returns `None` when there is no file.
+fn read_config_file(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(Error::File {
+            action: "read",
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Reads one table of `config.toml` and nothing else.
+///
+/// [`Config::load`] insists on complete Spotify settings. This does not, so
+/// it suits the parts of the program that must keep working when those are
+/// missing or wrong, such as sending an alert about exactly that.
+pub fn load_section<T: DeserializeOwned>(paths: &Paths, name: &str) -> Result<Option<T>> {
+    let path = paths.config_file();
+    let Some(text) = read_config_file(&path)? else {
+        return Ok(None);
+    };
+    let invalid = |message: String| Error::FileFormat {
+        path: path.clone(),
+        message,
+    };
+
+    let file: toml::Table =
+        toml::from_str(&text).map_err(|error| invalid(error.to_string().trim_end().to_string()))?;
+    let Some(table) = file.get(name) else {
+        return Ok(None);
+    };
+    let parsed = table.clone().try_into().map_err(|error: toml::de::Error| {
+        invalid(format!("in [{name}]: {}", error.to_string().trim_end()))
+    })?;
+    Ok(Some(parsed))
+}
+
 impl Config {
     /// Reads `config.toml` (if there is one) and the environment.
     pub fn load(paths: &Paths) -> Result<Self> {
         let path = paths.config_file();
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => Some(text),
-            Err(error) if error.kind() == ErrorKind::NotFound => None,
-            Err(source) => {
-                return Err(Error::File {
-                    action: "read",
-                    path,
-                    source,
-                });
-            }
-        };
+        let text = read_config_file(&path)?;
         Config::from_sources(text.as_deref(), &path, |name| std::env::var(name).ok())
     }
 
@@ -325,6 +354,33 @@ mod tests {
         assert!(message.contains(PATH), "{message}");
         assert!(message.contains("in [demo]"), "{message}");
         assert!(message.contains("volum"), "{message}");
+    }
+
+    #[test]
+    fn one_section_can_be_read_without_the_spotify_settings() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        struct Demo {
+            volume: u8,
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(folder.path());
+
+        // No file at all.
+        assert_eq!(load_section::<Demo>(&paths, "demo").unwrap(), None);
+
+        // A file with no [spotify] table, which `Config::load` would refuse.
+        std::fs::write(paths.config_file(), "[demo]\nvolume = 7").unwrap();
+        assert_eq!(
+            load_section::<Demo>(&paths, "demo").unwrap(),
+            Some(Demo { volume: 7 })
+        );
+        assert_eq!(load_section::<Demo>(&paths, "other").unwrap(), None);
+
+        std::fs::write(paths.config_file(), "[demo]\nvolume = \"loud\"").unwrap();
+        let message = load_section::<Demo>(&paths, "demo")
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("in [demo]"), "{message}");
     }
 
     #[test]
