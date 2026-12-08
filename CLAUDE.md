@@ -29,7 +29,12 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all
 ```
 
-All four must pass before committing.
+All four must pass before committing. GitHub runs the last three on every pull request
+(`.github/workflows/ci.yml`).
+
+`.github/workflows/release.yml` builds the downloadable programs. Its build job also
+runs on pull requests that change that file. In both workflows, actions are pinned to
+a commit ID with the version in a comment; keep it that way when updating them.
 
 `cargo test` uses a local fake of Spotify (`mockito`) and needs no network. Checks
 against the real Spotify live in `crates/scaletta-core/tests/live.rs` and are skipped
