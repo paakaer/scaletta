@@ -69,6 +69,9 @@ user login.
   merge a pull request or push to `master` yourself.
 - This repository is public. Never commit credentials, tokens, local config or run
   state. `.gitignore` covers the usual files; check `git status` before committing.
+- For the same reason, never put a link to a Claude session (`claude.ai/code/session_...`)
+  in a commit message, a pull request or a comment. That includes the `Claude-Session:`
+  trailer: leave it out.
 
 ## Code style
 
