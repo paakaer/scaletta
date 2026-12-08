@@ -67,7 +67,7 @@ const STATE_FILE: &str = "dailydrive-state.json";
 fn build_playlist(dry_run: bool, podcasts_only: bool) -> Result<()> {
     let (paths, config) = session::load_config()?;
     let settings = DailyDriveConfig::from_config(&config)?;
-    let mut client = session::client(&config, &paths)?;
+    let mut client = session::client(&config.spotify, &paths)?;
     // Changing a playlist needs the user. Find out now, not after the lookups.
     if !dry_run && !client.is_user() {
         return Err(Error::NotLoggedIn.into());

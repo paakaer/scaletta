@@ -25,7 +25,7 @@ pub fn run(command: RediscoverCommand) -> Result<()> {
 
     let (paths, config) = session::load_config()?;
     let settings = RediscoverConfig::from_config(&config)?;
-    let mut client = session::client(&config, &paths)?;
+    let mut client = session::client(&config.spotify, &paths)?;
     // Top tracks are personal, so even a dry run needs the login.
     if !client.is_user() {
         return Err(Error::NotLoggedIn.into());
