@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 
 /// A song, identified by its Spotify URI (`spotify:track:<id>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +16,60 @@ pub struct Episode {
     pub name: String,
     /// Name of the podcast the episode belongs to.
     pub show: String,
+}
+
+/// A podcast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Show {
+    /// The part of the Spotify link after `/show/`.
+    pub id: String,
+    pub name: String,
+}
+
+/// How far back Spotify looks when it ranks what the user plays most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TimeRange {
+    /// About the last four weeks.
+    #[default]
+    Short,
+    /// About the last six months.
+    Medium,
+    /// About the last year.
+    Long,
+}
+
+impl TimeRange {
+    /// The spelling the Spotify API expects.
+    pub fn as_api_str(self) -> &'static str {
+        match self {
+            TimeRange::Short => "short_term",
+            TimeRange::Medium => "medium_term",
+            TimeRange::Long => "long_term",
+        }
+    }
+}
+
+impl fmt::Display for TimeRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            TimeRange::Short => "short",
+            TimeRange::Medium => "medium",
+            TimeRange::Long => "long",
+        })
+    }
+}
+
+impl FromStr for TimeRange {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "short" | "short_term" => Ok(TimeRange::Short),
+            "medium" | "medium_term" => Ok(TimeRange::Medium),
+            "long" | "long_term" => Ok(TimeRange::Long),
+            other => Err(format!("{other:?} is not one of short, medium, long")),
+        }
+    }
 }
 
 /// Anything that can sit in a playlist.
@@ -72,6 +127,15 @@ mod tests {
     fn track_is_shown_with_its_artists() {
         assert_eq!(track(&["A", "B"]).to_string(), "Song — A, B");
         assert_eq!(track(&[]).to_string(), "Song");
+    }
+
+    #[test]
+    fn time_range_reads_short_and_api_spellings() {
+        assert_eq!("medium".parse(), Ok(TimeRange::Medium));
+        assert_eq!("Long_Term".parse(), Ok(TimeRange::Long));
+        assert_eq!(TimeRange::default().as_api_str(), "short_term");
+        assert_eq!(TimeRange::Long.to_string(), "long");
+        assert!("forever".parse::<TimeRange>().is_err());
     }
 
     #[test]
