@@ -10,7 +10,13 @@ publish.workspace = true
 
 [dependencies]
 scaletta-core.workspace = true
+
+fastrand.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
 
 [lints]
 workspace = true

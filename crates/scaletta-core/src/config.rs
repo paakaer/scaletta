@@ -3,6 +3,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
 
@@ -56,9 +57,14 @@ impl Paths {
 }
 
 /// The settings scaletta runs with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub spotify: SpotifyConfig,
+    /// The file the settings came from. It may not exist.
+    path: PathBuf,
+    /// The other top-level tables of the file, not yet interpreted. Each
+    /// feature reads its own with [`Config::section`].
+    sections: toml::Table,
 }
 
 /// The Spotify developer app scaletta acts as.
@@ -86,10 +92,12 @@ impl fmt::Debug for SpotifyConfig {
 /// The shape of `config.toml`. Everything is optional here because values
 /// may also come from the environment; `Config` is the checked result.
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ConfigFile {
     #[serde(default)]
     spotify: SpotifySection,
+    /// `flatten` collects every table that is not named above.
+    #[serde(flatten)]
+    sections: toml::Table,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -129,7 +137,7 @@ impl Config {
         let file: ConfigFile = match file_text {
             Some(text) => toml::from_str(text).map_err(|error| Error::FileFormat {
                 path: path.to_path_buf(),
-                message: error.to_string(),
+                message: error.to_string().trim_end().to_string(),
             })?,
             None => ConfigFile::default(),
         };
@@ -173,7 +181,34 @@ impl Config {
                 redirect_uri,
                 market,
             },
+            path: path.to_path_buf(),
+            sections: file.sections,
         })
+    }
+
+    /// The file the settings came from, for use in messages.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Reads one feature's table, for example `[dailydrive]`, into the type
+    /// that feature defines for it. Returns `None` when the file has no such
+    /// table.
+    ///
+    /// This keeps the core crate from having to know every feature: a new
+    /// feature brings its own settings type and asks for its own table.
+    pub fn section<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        let Some(table) = self.sections.get(name) else {
+            return Ok(None);
+        };
+        let parsed = table
+            .clone()
+            .try_into()
+            .map_err(|error| Error::FileFormat {
+                path: self.path.clone(),
+                message: format!("in [{name}]: {}", error.to_string().trim_end()),
+            })?;
+        Ok(Some(parsed))
     }
 }
 
@@ -261,6 +296,29 @@ mod tests {
         let error = load(Some("[spotify]\nclinet_id = \"id\""), &[]).unwrap_err();
         assert!(matches!(error, Error::FileFormat { .. }), "{error}");
         assert!(error.to_string().contains("clinet_id"), "{error}");
+    }
+
+    #[test]
+    fn features_read_their_own_section() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Demo {
+            volume: u8,
+        }
+        let env = [(ENV_CLIENT_ID, "id"), (ENV_CLIENT_SECRET, "secret")];
+
+        let config = load(Some("[demo]\nvolume = 7"), &env).unwrap();
+        assert_eq!(
+            config.section::<Demo>("demo").unwrap(),
+            Some(Demo { volume: 7 })
+        );
+        assert_eq!(config.section::<Demo>("other").unwrap(), None);
+
+        let config = load(Some("[demo]\nvolum = 7"), &env).unwrap();
+        let message = config.section::<Demo>("demo").unwrap_err().to_string();
+        assert!(message.contains(PATH), "{message}");
+        assert!(message.contains("in [demo]"), "{message}");
+        assert!(message.contains("volum"), "{message}");
     }
 
     #[test]

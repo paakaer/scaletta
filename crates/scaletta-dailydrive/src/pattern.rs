@@ -1,6 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::Deserialize;
+
 /// What kind of item one position of a [`MixPattern`] asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -13,8 +15,11 @@ pub enum Slot {
 /// episode, four songs, then start over.
 ///
 /// A pattern can only be created by parsing (or `Default`), so every
-/// `MixPattern` that exists is known to be valid and non-empty.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `MixPattern` that exists is known to be valid and non-empty. That holds
+/// for settings files too: serde reads the text and passes it through the
+/// same parser.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
 pub struct MixPattern(Vec<Slot>);
 
 /// Why a string could not be read as a [`MixPattern`].
@@ -67,6 +72,14 @@ impl FromStr for MixPattern {
             slots.push(slot);
         }
         Ok(MixPattern(slots))
+    }
+}
+
+impl TryFrom<String> for MixPattern {
+    type Error = PatternError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
     }
 }
 

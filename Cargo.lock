@@ -1200,8 +1200,11 @@ dependencies = [
 name = "scaletta-dailydrive"
 version = "0.1.0"
 dependencies = [
+ "fastrand",
  "scaletta-core",
+ "serde",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
