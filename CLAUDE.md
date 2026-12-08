@@ -66,6 +66,9 @@ user login.
   `top_tracks = 0` and take music from a public playlist or from genres.
 - A command that changes something on Spotify must have a `--dry-run`, and must stop
   without writing when any lookup fails.
+- Alerts (`[notify]`, `scaletta_core::Notifier`) go to ntfy and Telegram, which are not
+  on the cloud environment's allowed hosts. They are tested against a local fake only.
+  Error text ends up in alerts, so no error message may ever contain a secret.
 
 ## Git and pull requests
 

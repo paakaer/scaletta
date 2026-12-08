@@ -24,6 +24,22 @@ client_secret = "your-client-secret"
 # market = "IT"
 
 # ---------------------------------------------------------------------------
+# Alerts: a message when a command started with `--notify` fails.
+# Use either service or both. Try it with `scaletta notify test`.
+# ---------------------------------------------------------------------------
+
+# [notify]
+# An ntfy topic. Subscribe to the same name in the ntfy app. Anyone who knows
+# the name can read the messages, so make it long and random.
+# ntfy = "https://ntfy.sh/scaletta-a-long-name-only-you-know"
+
+# A Telegram bot. The token comes from @BotFather; the README explains how to
+# find the chat ID. The token is a secret.
+# [notify.telegram]
+# bot_token = "123456:the-token-from-botfather"
+# chat_id = "123456789"
+
+# ---------------------------------------------------------------------------
 # Daily Drive: a playlist mixing your podcasts with music.
 # Run it with `scaletta dailydrive run`; add `--dry-run` to only look.
 # `--podcasts-only` keeps the songs and brings in newer episodes.

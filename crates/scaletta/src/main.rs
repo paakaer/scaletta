@@ -6,6 +6,7 @@
 
 mod auth_cmd;
 mod dailydrive_cmd;
+mod notify_cmd;
 mod session;
 mod spotify_cmd;
 
@@ -18,6 +19,11 @@ use clap::{Parser, Subcommand};
 #[derive(Debug, Parser)]
 #[command(name = "scaletta", version, about)]
 struct Cli {
+    /// If the command fails, send a notification. Meant for scheduled runs,
+    /// where nobody is watching. Needs a [notify] section in config.toml.
+    #[arg(long, global = true)]
+    notify: bool,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -32,28 +38,40 @@ enum Command {
     #[command(subcommand)]
     Dailydrive(dailydrive_cmd::DailydriveCommand),
 
+    /// Check that notifications reach you.
+    #[command(subcommand)]
+    Notify(notify_cmd::NotifyCommand),
+
     /// Look things up on Spotify. Handy for checking IDs and the login.
     #[command(subcommand)]
     Spotify(spotify_cmd::SpotifyCommand),
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse().command) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            // `{:#}` prints the error followed by what caused it, on one
-            // line. An expected failure such as "not logged in" should read
-            // as a sentence, not as a crash with a stack trace.
-            eprintln!("Error: {error:#}");
-            ExitCode::FAILURE
+    let cli = Cli::parse();
+    let Err(error) = run(cli.command) else {
+        return ExitCode::SUCCESS;
+    };
+
+    // `{:#}` prints the error followed by what caused it, on one line. An
+    // expected failure such as "not logged in" should read as a sentence,
+    // not as a crash with a stack trace.
+    eprintln!("Error: {error:#}");
+    if cli.notify {
+        // Skip the program's own name, which is the first argument.
+        let command_line = notify_cmd::command_line(std::env::args().skip(1));
+        if let Err(problem) = notify_cmd::alert(&command_line, &error) {
+            eprintln!("And the notification about it could not be sent: {problem:#}");
         }
     }
+    ExitCode::FAILURE
 }
 
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Auth(command) => auth_cmd::run(command),
         Command::Dailydrive(command) => dailydrive_cmd::run(command),
+        Command::Notify(command) => notify_cmd::run(command),
         Command::Spotify(command) => spotify_cmd::run(command),
     }
 }
@@ -87,5 +105,16 @@ mod tests {
             parse(&["spotify", "search", "x"]).unwrap().command,
             Command::Spotify(_)
         ));
+        assert!(matches!(
+            parse(&["notify", "test"]).unwrap().command,
+            Command::Notify(_)
+        ));
+    }
+
+    #[test]
+    fn notify_flag_works_before_or_after_the_command() {
+        assert!(!parse(&["auth", "status"]).unwrap().notify);
+        assert!(parse(&["--notify", "auth", "status"]).unwrap().notify);
+        assert!(parse(&["dailydrive", "run", "--notify"]).unwrap().notify);
     }
 }
