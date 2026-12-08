@@ -12,6 +12,7 @@ mod auth;
 mod client;
 mod config;
 mod error;
+mod files;
 mod http;
 mod id;
 mod login;
@@ -25,6 +26,7 @@ pub use config::{
     parse_market,
 };
 pub use error::{Error, Result};
+pub use files::write_atomic;
 pub use id::spotify_id;
 pub use login::login;
 pub use model::{Episode, Item, Show, TimeRange, Track};
