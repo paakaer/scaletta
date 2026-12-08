@@ -1,8 +1,8 @@
 use anyhow::Result;
 use clap::Subcommand;
-use scaletta_core::{
-    Authenticator, Config, Error, Item, Paths, SpotifyClient, TimeRange, TokenStore, parse_market,
-};
+use scaletta_core::{Item, TimeRange, parse_market};
+
+use crate::session;
 
 #[derive(Debug, Subcommand)]
 pub enum SpotifyCommand {
@@ -53,9 +53,8 @@ pub enum SpotifyCommand {
 }
 
 pub fn run(command: SpotifyCommand) -> Result<()> {
-    let paths = Paths::locate()?;
-    let config = Config::load(&paths)?;
-    let mut client = client(&config, &paths)?;
+    let (paths, config) = session::load_config()?;
+    let mut client = session::client(&config, &paths)?;
 
     // `--market` wins over the configuration file.
     let market = |flag: Option<String>| flag.or_else(|| config.spotify.market.clone());
@@ -98,18 +97,6 @@ pub fn run(command: SpotifyCommand) -> Result<()> {
 /// like any other bad argument.
 fn market_argument(text: &str) -> Result<String, String> {
     parse_market(text).map_err(|error| error.to_string())
-}
-
-/// A client for the logged-in user, or for the app alone when nobody is
-/// logged in. The app alone is enough for everything except top tracks.
-fn client(config: &Config, paths: &Paths) -> Result<SpotifyClient> {
-    let auth = Authenticator::new(&config.spotify);
-    let store = TokenStore::new(paths.token_file());
-    match SpotifyClient::for_user(auth.clone(), store) {
-        Ok(client) => Ok(client),
-        Err(Error::NotLoggedIn) => Ok(SpotifyClient::for_app(auth)),
-        Err(error) => Err(error.into()),
-    }
 }
 
 fn listing(items: &[Item]) -> String {

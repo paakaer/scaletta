@@ -17,7 +17,8 @@ Early days.
 |---|---|
 | Daily Drive mixing logic (order of episodes and songs) | Done |
 | Spotify login and API client | Done |
-| Daily Drive building a real playlist | Next |
+| Daily Drive building a real playlist | Done |
+| Refreshing only the podcasts between full runs | Next |
 | Running on a schedule | Planned |
 
 ## Requirements
@@ -123,6 +124,68 @@ cargo run -- spotify playlist <playlist link>
 `top-tracks` needs the login. The others also work without one, using only the app's
 own credentials.
 
+## Daily Drive
+
+Daily Drive fills one of your playlists with the newest episodes of your podcasts,
+mixed with music.
+
+### 1. Set it up
+
+Create an empty playlist in Spotify. Then add a `[dailydrive]` section to your
+`config.toml`; [`config.example.toml`](config.example.toml) has a commented template.
+The shortest useful one:
+
+```toml
+[dailydrive]
+playlist = "https://open.spotify.com/playlist/your-playlist-id"
+
+[[dailydrive.podcasts]]
+show = "https://open.spotify.com/show/6BRSvIBNQnB68GuoXJRCnQ"
+pinned = true
+
+[[dailydrive.podcasts]]
+show = "https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1"
+```
+
+With only that, the music is 19 of your 30 most played tracks of the last few weeks,
+one episode per show, in the pattern `PMMMM`.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `playlist` | The playlist to fill. **Its contents are replaced on every run.** | required |
+| `pattern` | Order of podcast (`P`) and music (`M`) slots. | `PMMMM` |
+| `songs` | How many songs. | `19` |
+| `shuffle` | Pick songs at random. | `true` |
+| `podcasts`: `show` | A show to take episodes from. | |
+| `podcasts`: `episodes` | How many of its newest episodes. | `1` |
+| `podcasts`: `pinned` | Put it at the top, before the pattern starts. | `false` |
+| `podcasts`: `name` | What to call the show. | looked up |
+| `music.top_tracks` | How many of your most played tracks to choose from; `0` is off. | `30` |
+| `music.top_tracks_range` | `short`, `medium` or `long`. | `short` |
+| `music.playlists` | Playlists to take songs from. | none |
+| `music.genres` | Genres to discover music from. | none |
+
+Your top tracks and playlists are music you know; genres bring in music you may not.
+When genres are set, about half the songs come from each side, and no song appears
+twice.
+
+### 2. Look before it writes
+
+```bash
+cargo run -- dailydrive run --dry-run
+```
+
+This prints the playlist it would build and changes nothing.
+
+### 3. Run it
+
+```bash
+cargo run -- dailydrive run
+```
+
+This replaces the playlist's contents. If any lookup fails, the run stops and the
+playlist is left as it was.
+
 ### If something fails
 
 | Message | What to do |
@@ -130,6 +193,7 @@ own credentials.
 | `no Spotify client ID` | Create `config.toml` as in step 2. The message names the exact path. |
 | `not logged in to Spotify` | Run `scaletta auth login`. |
 | `the Spotify login has expired or was revoked` | Run `scaletta auth login` again. |
+| `Daily Drive is not set up yet` | Add a `[dailydrive]` section to `config.toml`. |
 | `Spotify answered 403: User not registered in the Developer Dashboard` | On the app's settings page, add your Spotify account under User Management. |
 | The browser shows `INVALID_CLIENT: Invalid redirect URI` | The redirect URI in the dashboard and in `config.toml` must be identical. |
 

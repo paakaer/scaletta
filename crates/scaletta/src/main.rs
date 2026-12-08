@@ -6,6 +6,7 @@
 
 mod auth_cmd;
 mod dailydrive_cmd;
+mod session;
 mod spotify_cmd;
 
 use std::process::ExitCode;

@@ -1,10 +1,19 @@
 use anyhow::Result;
 use clap::{Args, Subcommand};
-use scaletta_core::{Episode, Item, Track};
-use scaletta_dailydrive::{MixPattern, mix};
+use scaletta_core::{Episode, Error, Item, Track};
+use scaletta_dailydrive::{DailyDriveConfig, MixPattern, Plan, Rng, mix, plan};
+
+use crate::session;
 
 #[derive(Debug, Subcommand)]
 pub enum DailydriveCommand {
+    /// Build the playlist from your shows and music, and update it on Spotify.
+    Run {
+        /// Show what the playlist would contain, without changing it.
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Show how a mix pattern lays out a playlist, using placeholder items.
     Preview(PreviewArgs),
 }
@@ -30,9 +39,64 @@ pub struct PreviewArgs {
 
 pub fn run(command: DailydriveCommand) -> Result<()> {
     match command {
+        DailydriveCommand::Run { dry_run } => build_playlist(dry_run)?,
         DailydriveCommand::Preview(args) => print!("{}", preview(&args)),
     }
     Ok(())
+}
+
+/// Gathers episodes and songs, shows the result, and unless this is a dry
+/// run replaces the playlist's contents with it.
+fn build_playlist(dry_run: bool) -> Result<()> {
+    let (paths, config) = session::load_config()?;
+    let settings = DailyDriveConfig::from_config(&config)?;
+    let mut client = session::client(&config, &paths)?;
+    // Changing a playlist needs the user. Find out now, not after the lookups.
+    if !dry_run && !client.is_user() {
+        return Err(Error::NotLoggedIn.into());
+    }
+
+    let market = config.spotify.market.as_deref();
+    let plan = plan(&mut client, &settings, market, &mut Rng::new())?;
+    print!("{}", report(&plan));
+
+    if dry_run {
+        println!("Dry run: the playlist was not changed.");
+    } else {
+        client.replace_playlist_items(&settings.playlist, &plan.uris())?;
+        println!(
+            "The playlist on Spotify now has these {} items.",
+            plan.items.len()
+        );
+    }
+    Ok(())
+}
+
+/// The planned playlist as text: the items, a count, and any notes.
+fn report(plan: &Plan) -> String {
+    let mut text = listing(&plan.items);
+    text.push_str(&format!(
+        "\n{} episodes and {} songs.\n",
+        plan.episode_count(),
+        plan.track_count()
+    ));
+    for note in &plan.notes {
+        text.push_str(&format!("Note: {note}\n"));
+    }
+    text
+}
+
+/// One numbered line per item, saying whether it is a podcast or music.
+fn listing(items: &[Item]) -> String {
+    let mut text = String::new();
+    for (index, item) in items.iter().enumerate() {
+        let kind = match item {
+            Item::Episode(_) => "podcast",
+            Item::Track(_) => "music",
+        };
+        text.push_str(&format!("{:>3}. {kind:<8} {item}\n", index + 1));
+    }
+    text
 }
 
 /// Lays out placeholder items with the real mixing logic and returns the
@@ -54,15 +118,12 @@ fn preview(args: &PreviewArgs) -> String {
 
     let playlist = mix(pinned, episodes, tracks, &args.pattern);
 
-    let mut listing = format!("Pattern {}: {} items\n", args.pattern, playlist.len());
-    for (index, item) in playlist.iter().enumerate() {
-        let kind = match item {
-            Item::Episode(_) => "podcast",
-            Item::Track(_) => "music",
-        };
-        listing.push_str(&format!("{:>3}. {kind:<8} {item}\n", index + 1));
-    }
-    listing
+    format!(
+        "Pattern {}: {} items\n{}",
+        args.pattern,
+        playlist.len(),
+        listing(&playlist)
+    )
 }
 
 fn placeholder_episode(show: String) -> Episode {
@@ -105,6 +166,45 @@ mod tests {
              \x20 2. podcast  [Show 1] Latest episode\n\
              \x20 3. music    Song 1 — Artist\n\
              \x20 4. music    Song 2 — Artist\n"
+        );
+    }
+
+    #[test]
+    fn run_changes_the_playlist_unless_told_not_to() {
+        for (arguments, expected) in [
+            (&["dailydrive", "run"][..], false),
+            (&["dailydrive", "run", "--dry-run"][..], true),
+        ] {
+            let Command::Dailydrive(DailydriveCommand::Run { dry_run }) =
+                parse(arguments).unwrap().command
+            else {
+                panic!("parsed as a different command");
+            };
+            assert_eq!(dry_run, expected);
+        }
+    }
+
+    #[test]
+    fn report_lists_the_items_then_counts_and_notes() {
+        let plan = Plan {
+            items: vec![
+                Item::Episode(placeholder_episode("News".to_string())),
+                Item::Track(Track {
+                    uri: "spotify:track:1".to_string(),
+                    name: "Song".to_string(),
+                    artists: vec!["Artist".to_string()],
+                }),
+            ],
+            notes: vec!["Found only 1 of the 19 songs asked for.".to_string()],
+        };
+
+        assert_eq!(
+            report(&plan),
+            "\x20 1. podcast  [News] Latest episode\n\
+             \x20 2. music    Song — Artist\n\
+             \n\
+             1 episodes and 1 songs.\n\
+             Note: Found only 1 of the 19 songs asked for.\n"
         );
     }
 

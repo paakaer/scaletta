@@ -10,9 +10,14 @@ crate and its own subcommand.
   results; it holds no logic of its own.
 - `crates/scaletta-core`: shared by every feature. Data model, configuration, token
   storage, the browser login and the Spotify API client (`SpotifyClient`).
-- `crates/scaletta-dailydrive`: Daily Drive decisions. Pure code: no network, no files.
+- `crates/scaletta-dailydrive`: Daily Drive. Reads its `[dailydrive]` settings, asks
+  Spotify for episodes and songs through the `Source` trait, and returns a `Plan`. It
+  never writes anywhere: the binary takes the plan and updates the playlist. Tests use
+  a stand-in `Source`, so they need no HTTP.
 
 A new feature gets a `crates/scaletta-<feature>` crate and a subcommand in the binary.
+Its settings go in its own table of `config.toml`, read with `Config::section`, so the
+core crate does not need to know about it.
 
 ## Commands
 
@@ -51,6 +56,10 @@ user login.
   `127.0.0.1` on the machine running the browser. Only calls that need no user (shows,
   search, public playlists) can be made live from there. Anything needing a user token
   is covered by tests against the fake.
+- `scaletta dailydrive run --dry-run` works live without a user when the settings use
+  `top_tracks = 0` and take music from a public playlist or from genres.
+- A command that changes something on Spotify must have a `--dry-run`, and must stop
+  without writing when any lookup fails.
 
 ## Git and pull requests
 
@@ -60,6 +69,9 @@ user login.
   merge a pull request or push to `master` yourself.
 - This repository is public. Never commit credentials, tokens, local config or run
   state. `.gitignore` covers the usual files; check `git status` before committing.
+- For the same reason, never put a link to a Claude session (`claude.ai/code/session_...`)
+  in a commit message, a pull request or a comment. That includes the `Claude-Session:`
+  trailer: leave it out.
 
 ## Code style
 

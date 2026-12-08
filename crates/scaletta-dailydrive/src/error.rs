@@ -1,0 +1,26 @@
+use std::path::PathBuf;
+
+/// Shorthand: a `Result` whose error is this crate's [`Error`].
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// What can go wrong while putting a Daily Drive together.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// Anything from the shared crate: Spotify, login, files. `transparent`
+    /// shows that error's own message instead of wrapping it in another.
+    #[error(transparent)]
+    Core(#[from] scaletta_core::Error),
+
+    #[error(
+        "Daily Drive is not set up yet: add a [dailydrive] section to {} \
+         (config.example.toml shows how)",
+        .0.display()
+    )]
+    NotConfigured(PathBuf),
+
+    #[error("in [dailydrive]: {0}")]
+    Config(String),
+
+    #[error("nothing to put in the playlist: no episodes and no songs were found")]
+    Empty,
+}
