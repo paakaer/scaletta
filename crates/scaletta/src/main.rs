@@ -6,6 +6,7 @@
 
 mod auth_cmd;
 mod dailydrive_cmd;
+mod history_cmd;
 mod notify_cmd;
 mod session;
 mod spotify_cmd;
@@ -37,6 +38,10 @@ enum Command {
     /// A playlist that mixes podcast episodes with music.
     #[command(subcommand)]
     Dailydrive(dailydrive_cmd::DailydriveCommand),
+
+    /// Keep a record of everything you play, and see statistics from it.
+    #[command(subcommand)]
+    History(history_cmd::HistoryCommand),
 
     /// Check that notifications reach you.
     #[command(subcommand)]
@@ -71,6 +76,7 @@ fn run(command: Command) -> Result<()> {
     match command {
         Command::Auth(command) => auth_cmd::run(command),
         Command::Dailydrive(command) => dailydrive_cmd::run(command),
+        Command::History(command) => history_cmd::run(command),
         Command::Notify(command) => notify_cmd::run(command),
         Command::Spotify(command) => spotify_cmd::run(command),
     }
@@ -108,6 +114,10 @@ mod tests {
         assert!(matches!(
             parse(&["notify", "test"]).unwrap().command,
             Command::Notify(_)
+        ));
+        assert!(matches!(
+            parse(&["history", "sync"]).unwrap().command,
+            Command::History(_)
         ));
     }
 

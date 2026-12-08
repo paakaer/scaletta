@@ -15,6 +15,7 @@ publish = false
 [workspace.dependencies]
 scaletta-core = { path = "crates/scaletta-core" }
 scaletta-dailydrive = { path = "crates/scaletta-dailydrive" }
+scaletta-history = { path = "crates/scaletta-history" }
 
 anyhow = "1"
 base64 = "0.23"
@@ -23,6 +24,8 @@ dirs = "7"
 fastrand = "2"
 getrandom = "0.4"
 mockito = "1.7"
+# `bundled` compiles SQLite into the program, so nothing has to be installed.
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

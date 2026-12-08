@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 use ureq::Body;
 use ureq::http::Response;
 
-use crate::auth::Authenticator;
+use crate::auth::{Authenticator, SCOPE_RECENTLY_PLAYED};
 use crate::error::{Error, Result};
 use crate::id::spotify_id;
-use crate::model::{Episode, Show, TimeRange, Track};
+use crate::model::{Episode, Play, Show, TimeRange, Track};
 use crate::token::{AppToken, TokenStore, UserToken, unix_now};
 
 /// Spotify's Web API.
@@ -24,6 +24,8 @@ pub const EPISODES_LIMIT_MAX: u8 = 50;
 const PLAYLIST_PAGE: usize = 100;
 /// The most tracks one top-tracks request returns.
 const TOP_TRACKS_PAGE: usize = 50;
+/// The most recent plays Spotify returns. It keeps no more than these.
+pub const RECENTLY_PLAYED_MAX: u8 = 50;
 
 /// How often a request is repeated after Spotify says "slow down", and the
 /// longest pause it is willing to sit through each time.
@@ -157,6 +159,26 @@ impl SpotifyClient {
         Ok(tracks)
     }
 
+    /// The tracks the logged-in user played last, newest first.
+    ///
+    /// Spotify remembers only the last [`RECENTLY_PLAYED_MAX`] plays, and
+    /// only music: podcast episodes are not included.
+    pub fn recently_played(&mut self, limit: u8) -> Result<Vec<Play>> {
+        self.require_user()?;
+        self.require_scope(SCOPE_RECENTLY_PLAYED)?;
+
+        let page: Page<ApiPlay> = self.get(
+            "/me/player/recently-played",
+            &[("limit", limit.clamp(1, RECENTLY_PLAYED_MAX).to_string())],
+        )?;
+        Ok(page
+            .items
+            .into_iter()
+            .flatten()
+            .filter_map(ApiPlay::into_play)
+            .collect())
+    }
+
     /// Searches for tracks. `query` uses Spotify's search syntax, for example
     /// `genre:"indie pop"`.
     ///
@@ -242,6 +264,21 @@ impl SpotifyClient {
             Ok(())
         } else {
             Err(Error::NotLoggedIn)
+        }
+    }
+
+    /// Checks that the user's login covers `scope` before asking Spotify,
+    /// which would only answer "forbidden" without saying why.
+    fn require_scope(&self, scope: &'static str) -> Result<()> {
+        match &self.session {
+            // A login that lists no scopes at all says nothing either way,
+            // so Spotify is left to decide.
+            Session::User { token, .. }
+                if !token.scopes.is_empty() && !token.scopes.iter().any(|held| held == scope) =>
+            {
+                Err(Error::MissingPermission { scope })
+            }
+            _ => Ok(()),
         }
     }
 
@@ -415,6 +452,34 @@ struct ApiTrack {
     /// A file on the user's own device; it cannot be added to playlists.
     #[serde(default)]
     is_local: bool,
+    #[serde(default)]
+    album: Option<ApiAlbum>,
+    #[serde(default)]
+    duration_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct ApiAlbum {
+    name: String,
+}
+
+/// One entry of the recently played list.
+#[derive(Deserialize)]
+struct ApiPlay {
+    played_at: String,
+    track: Option<ApiTrack>,
+}
+
+impl ApiPlay {
+    fn into_play(self) -> Option<Play> {
+        let track = self.track?;
+        Some(Play {
+            played_at: self.played_at,
+            album: track.album.as_ref().map(|album| album.name.clone()),
+            duration_ms: track.duration_ms.unwrap_or(0),
+            track: track.into_track()?,
+        })
+    }
 }
 
 impl ApiTrack {
@@ -617,6 +682,61 @@ mod tests {
 
         mock.assert();
         assert_eq!(tracks.len(), 3);
+    }
+
+    #[test]
+    fn recently_played_returns_plays_newest_first() {
+        let mut fx = user();
+        let mock = fx
+            .server
+            .mock("GET", "/me/player/recently-played")
+            .match_header("authorization", "Bearer user-access")
+            .match_query(Matcher::UrlEncoded("limit".into(), "50".into()))
+            .with_body(
+                r#"{"items":[
+                    {"played_at":"2026-12-08T19:04:11.123Z","context":null,
+                     "track":{"uri":"spotify:track:b","name":"Newer","type":"track",
+                              "duration_ms":201000,"album":{"name":"The Album"},
+                              "artists":[{"name":"One"},{"name":"Two"}]}},
+                    {"played_at":"2026-12-08T19:00:00Z",
+                     "track":{"uri":"spotify:track:a","name":"Older","artists":[]}},
+                    {"played_at":"2026-12-08T18:00:00Z","track":null}
+                ],"next":null,"cursors":{"after":"1","before":"2"},"limit":50}"#,
+            )
+            .create();
+
+        // Asking for more than Spotify keeps is cut down to its maximum.
+        let plays = fx.client.recently_played(200).unwrap();
+
+        mock.assert();
+        assert_eq!(plays.len(), 2);
+        assert_eq!(plays[0].played_at, "2026-12-08T19:04:11.123Z");
+        assert_eq!(plays[0].track.uri, "spotify:track:b");
+        assert_eq!(plays[0].track.artists, ["One", "Two"]);
+        assert_eq!(plays[0].album.as_deref(), Some("The Album"));
+        assert_eq!(plays[0].duration_ms, 201_000);
+        assert_eq!(plays[1].album, None);
+        assert_eq!(plays[1].duration_ms, 0);
+    }
+
+    #[test]
+    fn a_login_without_the_permission_is_refused_before_asking_spotify() {
+        let fx = user();
+        let mut token = fx.store.load().unwrap().unwrap();
+        token.scopes = vec!["user-top-read".to_string()];
+        fx.store.save(&token).unwrap();
+        let auth = Authenticator::new(&spotify_config()).with_accounts_url(fx.server.url());
+        let mut client = SpotifyClient::for_user(auth, fx.store.clone())
+            .unwrap()
+            .with_api_url(fx.server.url());
+
+        // No mock is set up: a request would come back as an API error.
+        let error = client.recently_played(50).unwrap_err();
+        assert!(
+            matches!(error, Error::MissingPermission { scope } if scope == "user-read-recently-played"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("scaletta auth login"), "{error}");
     }
 
     #[test]
@@ -929,6 +1049,8 @@ mod tests {
         let error = client.top_tracks(TimeRange::Short, 5).unwrap_err();
         assert!(matches!(error, Error::NotLoggedIn), "{error}");
         let error = client.replace_playlist_items(PLAYLIST_ID, &[]).unwrap_err();
+        assert!(matches!(error, Error::NotLoggedIn), "{error}");
+        let error = client.recently_played(10).unwrap_err();
         assert!(matches!(error, Error::NotLoggedIn), "{error}");
     }
 }

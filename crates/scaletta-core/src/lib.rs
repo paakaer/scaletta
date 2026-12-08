@@ -20,8 +20,10 @@ mod model;
 mod notify;
 mod token;
 
-pub use auth::{ACCOUNTS_URL, Authenticator, SCOPES};
-pub use client::{API_URL, EPISODES_LIMIT_MAX, SEARCH_LIMIT_MAX, SpotifyClient};
+pub use auth::{ACCOUNTS_URL, Authenticator, SCOPE_RECENTLY_PLAYED, SCOPES};
+pub use client::{
+    API_URL, EPISODES_LIMIT_MAX, RECENTLY_PLAYED_MAX, SEARCH_LIMIT_MAX, SpotifyClient,
+};
 pub use config::{
     Config, DEFAULT_REDIRECT_URI, ENV_CLIENT_ID, ENV_CLIENT_SECRET, ENV_DIR, Paths, SpotifyConfig,
     load_section, parse_market,
@@ -30,6 +32,6 @@ pub use error::{Error, Result};
 pub use files::write_atomic;
 pub use id::spotify_id;
 pub use login::login;
-pub use model::{Episode, Item, Show, TimeRange, Track};
+pub use model::{Episode, Item, Play, Show, TimeRange, Track};
 pub use notify::{Notifier, NotifyConfig, TelegramConfig};
 pub use token::{AppToken, LOGIN_LIFETIME_SECS, TokenStore, UserToken, unix_now};

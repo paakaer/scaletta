@@ -20,6 +20,18 @@ pub struct Episode {
     pub show: String,
 }
 
+/// One time a track was played.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Play {
+    /// When it was played, as Spotify writes it: `2026-12-08T19:04:11.123Z`.
+    pub played_at: String,
+    pub track: Track,
+    /// The album the track is on, when Spotify says.
+    pub album: Option<String>,
+    /// How long the track is. Spotify does not say how much of it was heard.
+    pub duration_ms: u64,
+}
+
 /// A podcast.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Show {

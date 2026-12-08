@@ -28,6 +28,12 @@ pub enum Error {
     #[error("the Spotify login has expired or was revoked; run `scaletta auth login`")]
     LoginExpired,
 
+    #[error(
+        "this login does not include the permission `{scope}`; \
+         run `scaletta auth login` again to grant it"
+    )]
+    MissingPermission { scope: &'static str },
+
     #[error("Spotify is rate limiting requests; try again in {retry_after_secs} seconds")]
     RateLimited { retry_after_secs: u64 },
 
