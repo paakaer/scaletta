@@ -20,7 +20,9 @@ client_secret = "your-client-secret"
 # character. This is the default.
 # redirect_uri = "http://127.0.0.1:8888/callback"
 
-# Two-letter country code used when looking things up. Optional.
+# Two-letter country code used when looking things up. Optional, and only
+# used while nobody is logged in: with a login, Spotify goes by the country
+# of your account.
 # market = "IT"
 
 # ---------------------------------------------------------------------------
@@ -60,6 +62,10 @@ playlist = "https://open.spotify.com/playlist/your-playlist-id"
 # Pick songs at random (true) or take them in the order Spotify returns them.
 # shuffle = true
 
+# After each update, write what the playlist holds and when into its
+# description. This replaces whatever description the playlist had.
+# describe = true
+
 # One block per show, in the order they should appear.
 [[dailydrive.podcasts]]
 show = "https://open.spotify.com/show/6BRSvIBNQnB68GuoXJRCnQ"
@@ -72,6 +78,18 @@ pinned = true
 
 [[dailydrive.podcasts]]
 show = "https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1"
+# Which episodes to take:
+#   "newest"                 the newest ones (the default)
+#   "oldest_unplayed"        the oldest you have not finished, for a show you
+#                            are working through in order
+#   "alternate_if_finished"  the newest; once you have finished it, the
+#                            newest unfinished episode of an alternate show
+# The last two need a login.
+# mode = "oldest_unplayed"
+# For "oldest_unplayed": how many of the newest episodes to look through.
+# scan_limit = 50
+# For "alternate_if_finished": shows to fall back on, in order.
+# alternates = [{ show = "https://open.spotify.com/show/2mTUnDkuKUkhiueKcVWoP0" }]
 
 # Where the songs come from. Your top tracks and playlists are music you
 # know; genres bring in music you may not. With genres set, about half the
@@ -89,6 +107,14 @@ show = "https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1"
 
 # Genres to discover music from.
 # genres = ["indie pop", "jazz"]
+
+# How the songs are divided among the three sources above. Without this,
+# every source that is switched on gets an equal share. The numbers are
+# proportions; a source left out supplies nothing.
+# [dailydrive.music.shares]
+# top_tracks = 35
+# playlists = 35
+# genres = 30
 
 # ---------------------------------------------------------------------------
 # Rediscover: a playlist of all-time favourites you have stopped playing.

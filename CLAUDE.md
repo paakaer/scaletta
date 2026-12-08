@@ -120,6 +120,15 @@ relying on them, because Spotify changed its API several times in 2026.
   150 KB to about 6 KB. With it, episodes come back with `artists: [{"name": null}]`.
 - A token for the app alone (client credentials) can read shows, search and public
   playlists. Top tracks and writing playlists need a user login.
+- With a user login, Spotify uses the country of the account and ignores the `market`
+  parameter. The `market` setting matters only for calls made without a login.
+- Episodes carry `resume_point.fully_played` only for a logged-in user who granted
+  `user-read-playback-position`. Without it the field is absent, which must not be
+  read as "unfinished": the client reports through `knows_finished_episodes` whether
+  the flag can be trusted.
+- Tracks carry `external_ids.isrc`, the code of the recording. The reference marks
+  `external_ids` as deprecated, so nothing may depend on it being there; duplicate
+  detection falls back to title and artists.
 - Redirect URIs must be `http://127.0.0.1:<port>/...` or HTTPS. `localhost` is refused.
 - Refresh tokens expire 180 days after the user logged in. A refresh may also return a
   new refresh token, which replaces the old one.

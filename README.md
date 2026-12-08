@@ -197,18 +197,77 @@ one episode per show, in the pattern `PMMMM`.
 | `pattern` | Order of podcast (`P`) and music (`M`) slots. | `PMMMM` |
 | `songs` | How many songs. | `19` |
 | `shuffle` | Pick songs at random. | `true` |
+| `describe` | After each update, write what the playlist holds and when into its description. This replaces the description it had. | `true` |
 | `podcasts`: `show` | A show to take episodes from. | |
-| `podcasts`: `episodes` | How many of its newest episodes. | `1` |
+| `podcasts`: `episodes` | How many episodes. | `1` |
 | `podcasts`: `pinned` | Put it at the top, before the pattern starts. | `false` |
 | `podcasts`: `name` | What to call the show. | looked up |
+| `podcasts`: `mode` | Which episodes to take; see [Choosing episodes](#choosing-episodes). | `newest` |
 | `music.top_tracks` | How many of your most played tracks to choose from; `0` is off. | `30` |
 | `music.top_tracks_range` | `short`, `medium` or `long`. | `short` |
 | `music.playlists` | Playlists to take songs from. | none |
 | `music.genres` | Genres to discover music from. | none |
+| `music.shares` | How the songs are divided among those three sources. | equal |
 
-Your top tracks and playlists are music you know; genres bring in music you may not.
-When genres are set, about half the songs come from each side, and no song appears
-twice.
+To find a show's link without leaving the terminal:
+
+```bash
+scaletta spotify shows "freakonomics"
+```
+
+#### Choosing episodes
+
+Each show has a `mode`:
+
+| Mode | What you get | Good for |
+|---|---|---|
+| `newest` | The newest episodes. | News |
+| `oldest_unplayed` | The oldest episodes you have not finished, oldest first. | A show you are working through in order |
+| `alternate_if_finished` | The newest episode; once you have finished it, the newest unfinished episode of the first alternate show that has one. | Not hearing the same episode twice |
+
+```toml
+[[dailydrive.podcasts]]
+show = "https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1"
+mode = "oldest_unplayed"
+# How many of the newest episodes to look through. The default is 50.
+scan_limit = 100
+
+[[dailydrive.podcasts]]
+show = "https://open.spotify.com/show/3IM0lmZxpFAY7CwMuv9H4g"
+mode = "alternate_if_finished"
+alternates = [
+    { show = "https://open.spotify.com/show/2mTUnDkuKUkhiueKcVWoP0" },
+]
+```
+
+The last two modes depend on Spotify telling scaletta what you have finished, which
+needs a login. Without one, the run stops and says so rather than guess. When every
+episode that was checked is finished, `oldest_unplayed` falls back to the newest; when
+a show and all its alternates are finished, that show is left out of this run.
+
+#### Where the songs come from
+
+There are three sources: your top tracks, your playlists, and genre searches. Every
+source that is switched on gets an equal share of the songs. To weight them yourself:
+
+```toml
+[dailydrive.music]
+playlists = ["https://open.spotify.com/playlist/another-playlist-id"]
+genres = ["indie pop", "jazz"]
+
+[dailydrive.music.shares]
+top_tracks = 35
+playlists = 35
+genres = 30
+```
+
+The numbers are proportions, so `7`, `7`, `6` means the same. A source left out of
+`shares` supplies nothing. When a source cannot fill its share, the others make up
+the difference.
+
+No song appears twice. That holds even when Spotify lists one recording as several
+tracks, on a single and on an album for instance: scaletta compares the recording's
+own code where Spotify gives one, and title and artists otherwise.
 
 In a pattern, `P` is a podcast episode and `M` is a song, and the pattern repeats until
 the items run out. To see how one lays out a playlist, without touching Spotify:
@@ -481,10 +540,11 @@ Every command explains itself with `--help`.
 | `scaletta auth status` | Says whether you are logged in and for how much longer. | No |
 | `scaletta auth status --fail-within <days>` | The same, but fails when the login ends within that many days. | No |
 | `scaletta auth logout` | Forgets the saved login. | No |
-| `scaletta dailydrive run` | Builds the playlist and replaces its contents. | **Yes** |
+| `scaletta dailydrive run` | Builds the playlist and replaces its contents and description. | **Yes** |
 | `scaletta dailydrive run --dry-run` | Shows the playlist it would build. | No |
 | `scaletta dailydrive run --podcasts-only` | Brings in newer episodes, keeping the songs. | **Yes**, if there are any |
 | `scaletta dailydrive preview` | Shows how a pattern lays out placeholder items. | No |
+| `scaletta spotify shows <name>` | Finds podcasts by name, with their links. | No |
 | `scaletta spotify episodes <show>` | Lists a show's newest episodes. | No |
 | `scaletta spotify search <query>` | Searches for tracks. | No |
 | `scaletta spotify top-tracks` | Lists your most played tracks. | No |
@@ -603,7 +663,11 @@ The workflow builds the Linux programs and publishes them on the releases page.
 ## Credits
 
 The Daily Drive feature re-implements the idea behind
-[patdeg/dailydrive](https://github.com/patdeg/dailydrive) (MIT).
+[patdeg/dailydrive](https://github.com/patdeg/dailydrive) (MIT). Several of its
+options come from pull requests contributors opened there:
+[episode modes](https://github.com/patdeg/dailydrive/pull/11),
+[duplicate removal and the playlist description](https://github.com/patdeg/dailydrive/pull/6),
+and [alternate shows and source shares](https://github.com/patdeg/dailydrive/pull/17).
 
 ## License
 
