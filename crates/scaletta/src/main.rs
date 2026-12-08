@@ -9,8 +9,10 @@ mod capsule_cmd;
 mod dailydrive_cmd;
 mod history_cmd;
 mod notify_cmd;
+mod prompt;
 mod rediscover_cmd;
 mod session;
+mod setup_cmd;
 mod spotify_cmd;
 
 use std::process::ExitCode;
@@ -57,6 +59,9 @@ enum Command {
     #[command(subcommand)]
     Rediscover(rediscover_cmd::RediscoverCommand),
 
+    /// Set scaletta up step by step: it asks, and writes config.toml.
+    Setup,
+
     /// Look things up on Spotify. Handy for checking IDs and the login.
     #[command(subcommand)]
     Spotify(spotify_cmd::SpotifyCommand),
@@ -90,6 +95,7 @@ fn run(command: Command) -> Result<()> {
         Command::History(command) => history_cmd::run(command),
         Command::Notify(command) => notify_cmd::run(command),
         Command::Rediscover(command) => rediscover_cmd::run(command),
+        Command::Setup => setup_cmd::run(),
         Command::Spotify(command) => spotify_cmd::run(command),
     }
 }
@@ -139,6 +145,7 @@ mod tests {
             parse(&["capsule", "run"]).unwrap().command,
             Command::Capsule(_)
         ));
+        assert!(matches!(parse(&["setup"]).unwrap().command, Command::Setup));
     }
 
     #[test]

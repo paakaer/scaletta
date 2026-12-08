@@ -26,6 +26,12 @@ crate and its own subcommand.
   tracks to a playlist of its own and records which playlist belongs to which month.
   Like Daily Drive, the crate only decides; the binary fetches and writes.
 
+`scaletta setup` (`setup_cmd.rs`) is a conversation that ends in a `config.toml`. It
+talks to a `Prompter` for the questions and a `Backend` for Spotify and the alert
+services, so its tests script both sides. A setting that setup should ask about needs
+adding in three places: the conversation, `render`, and the test that reads the
+written file back.
+
 A new feature gets a `crates/scaletta-<feature>` crate and a subcommand in the binary.
 A feature small enough to be one module can join `scaletta-playlists` instead.
 Its settings go in its own table of `config.toml`, read with `Config::section`, so the

@@ -68,7 +68,7 @@ pub enum SpotifyCommand {
 
 pub fn run(command: SpotifyCommand) -> Result<()> {
     let (paths, config) = session::load_config()?;
-    let mut client = session::client(&config, &paths)?;
+    let mut client = session::client(&config.spotify, &paths)?;
 
     // `--market` wins over the configuration file.
     let market = |flag: Option<String>| flag.or_else(|| config.spotify.market.clone());

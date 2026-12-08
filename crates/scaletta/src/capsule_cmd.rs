@@ -31,7 +31,7 @@ pub fn run(command: CapsuleCommand) -> Result<()> {
 
     let (paths, config) = session::load_config()?;
     let settings = CapsuleConfig::from_config(&config)?;
-    let mut client = session::client(&config, &paths)?;
+    let mut client = session::client(&config.spotify, &paths)?;
     // Top tracks are personal, so even a dry run needs the login.
     if !client.is_user() {
         return Err(Error::NotLoggedIn.into());

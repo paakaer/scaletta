@@ -32,18 +32,19 @@ More is planned; see [Roadmap](#roadmap).
 ## Contents
 
 1. [Install](#install)
-2. [Connect it to Spotify](#connect-it-to-spotify)
-3. [Daily Drive](#daily-drive)
-4. [Listening history](#listening-history)
-5. [Rediscover](#rediscover)
-6. [Time capsule](#time-capsule)
-7. [Run it on a server](#run-it-on-a-server)
-8. [Alerts](#alerts)
-9. [Commands](#commands)
-10. [Where things are kept](#where-things-are-kept)
-11. [If something fails](#if-something-fails)
-12. [Roadmap](#roadmap)
-13. [Development](#development)
+2. [Quick start](#quick-start)
+3. [Connect it to Spotify](#connect-it-to-spotify)
+4. [Daily Drive](#daily-drive)
+5. [Listening history](#listening-history)
+6. [Rediscover](#rediscover)
+7. [Time capsule](#time-capsule)
+8. [Run it on a server](#run-it-on-a-server)
+9. [Alerts](#alerts)
+10. [Commands](#commands)
+11. [Where things are kept](#where-things-are-kept)
+12. [If something fails](#if-something-fails)
+13. [Roadmap](#roadmap)
+14. [Development](#development)
 
 ## Install
 
@@ -94,6 +95,28 @@ This puts `scaletta` in `~/.cargo/bin`. After updating the code, run the
 
 Inside a checkout you can also run it without installing: `cargo run -- <arguments>`
 does the same as `scaletta <arguments>`.
+
+## Quick start
+
+```bash
+scaletta setup
+```
+
+Setup asks a few questions and writes the settings file for you. It:
+
+1. asks for your Spotify app's client ID and secret, and checks them with Spotify;
+2. logs you in through the browser;
+3. sets up Daily Drive: it can create the playlist, finds your podcasts by name, and
+   asks about the music;
+4. sets up alerts and sends a test message.
+
+Every step after the first can be skipped. You still have to create the Spotify app
+yourself, which setup explains; it is step 1 of the next section.
+
+Setup can be run again. It keeps the previous file as `config.toml.bak`, but settings
+it does not ask about, such as `[rediscover]`, are not carried over to the new file.
+
+The rest of this page explains each part, and how to set it by hand.
 
 ## Connect it to Spotify
 
@@ -536,6 +559,7 @@ Every command explains itself with `--help`.
 
 | Command | What it does | Changes anything on Spotify? |
 |---|---|---|
+| `scaletta setup` | Asks questions and writes the settings file. | Only if you let it create the Daily Drive playlist |
 | `scaletta auth login` | Logs in through the browser. | No |
 | `scaletta auth status` | Says whether you are logged in and for how much longer. | No |
 | `scaletta auth status --fail-within <days>` | The same, but fails when the login ends within that many days. | No |

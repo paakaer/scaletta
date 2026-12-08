@@ -98,7 +98,7 @@ pub fn run(command: HistoryCommand) -> Result<()> {
 /// Fetches the latest plays from Spotify and stores the ones not yet known.
 fn sync() -> Result<()> {
     let (paths, config) = session::load_config()?;
-    let mut client = session::client(&config, &paths)?;
+    let mut client = session::client(&config.spotify, &paths)?;
     if !client.is_user() {
         return Err(Error::NotLoggedIn.into());
     }
