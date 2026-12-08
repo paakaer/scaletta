@@ -2,57 +2,86 @@
 
 A companion toolkit for Spotify, written in Rust. *Scaletta* is Italian for a setlist.
 
-It adds things Spotify itself does not offer, as subcommands of one program. The first
-is **Daily Drive**: a playlist that mixes the latest episodes of your podcasts with
-music you like, refreshed automatically. Spotify removed its own Daily Drive in March
-2026.
+It adds things Spotify itself does not offer, as subcommands of one small program that
+you run by hand or on a schedule.
 
 This is an independent project and is not affiliated with Spotify.
 
-## Status
+## What it does
 
-Early days.
+- **Daily Drive.** Fills one of your playlists with the newest episodes of your
+  podcasts, mixed with music you like. Spotify removed its own Daily Drive in March
+  2026; this brings it back, with you choosing the shows, the music and the order.
+  - A full run chooses new songs and the newest episodes.
+  - A podcast refresh keeps the songs and only brings in newer episodes. It does
+    nothing when there are none, so it can run every hour.
+  - A dry run shows what would happen and changes nothing.
+- **Lookups.** List a show's episodes, search for tracks, see your most played tracks,
+  list a playlist. Useful for finding IDs and checking that the login works.
 
-| Piece | State |
+More is planned; see [Roadmap](#roadmap).
+
+## Contents
+
+1. [Install](#install)
+2. [Connect it to Spotify](#connect-it-to-spotify)
+3. [Daily Drive](#daily-drive)
+4. [Run it on a server](#run-it-on-a-server)
+5. [Commands](#commands)
+6. [Where things are kept](#where-things-are-kept)
+7. [If something fails](#if-something-fails)
+8. [Roadmap](#roadmap)
+9. [Development](#development)
+
+## Install
+
+You need a Spotify Premium account. Spotify requires Premium for the developer app
+that scaletta acts as.
+
+### Download a release
+
+The [releases page](https://github.com/paakaer/scaletta/releases) has ready-made
+programs for Linux. Pick the file for your machine:
+
+| Machine | File |
 |---|---|
-| Daily Drive mixing logic (order of episodes and songs) | Done |
-| Spotify login and API client | Done |
-| Daily Drive building a real playlist | Done |
-| Refreshing only the podcasts between full runs | Done |
-| Running on a schedule | Documented for cron |
+| ARM, 64-bit (many cloud servers, Raspberry Pi 4 and newer) | `scaletta-linux-arm64.tar.gz` |
+| Intel or AMD, 64-bit | `scaletta-linux-x86_64.tar.gz` |
 
-## Requirements
-
-- [Rust](https://rustup.rs) 1.85 or newer.
-- For anything that talks to Spotify: a Spotify Premium account and a Spotify
-  developer app. Spotify requires Premium for developer apps.
-
-## Try it without Spotify
-
-You can see how a mix pattern lays out a playlist using placeholder items. In a
-pattern, `P` is a podcast episode and `M` is a song; the pattern repeats until the
-items run out.
+They are built on Ubuntu 22.04 and run on that or anything newer. To install the
+latest one on an ARM server:
 
 ```bash
-cargo run -- dailydrive preview --pattern PMMM --episodes 3 --tracks 9
+curl -L https://github.com/paakaer/scaletta/releases/latest/download/scaletta-linux-arm64.tar.gz | tar -xz
 ```
-
-```text
-Pattern PMMM: 13 items
-  1. podcast  [Pinned show 1] Latest episode
-  2. podcast  [Show 1] Latest episode
-  3. music    Song 1 — Artist
-  4. music    Song 2 — Artist
-  5. music    Song 3 — Artist
-  6. podcast  [Show 2] Latest episode
-  ...
-```
-
-Every command explains itself with `--help`:
 
 ```bash
-cargo run -- dailydrive preview --help
+sudo install scaletta /usr/local/bin/
 ```
+
+```bash
+scaletta --version
+```
+
+### Or build it yourself
+
+You need [Rust](https://rustup.rs) 1.85 or newer and a C compiler (on Ubuntu:
+`sudo apt install build-essential`). Building is tested on Linux only; it is written
+to work on macOS and Windows too, but nobody has tried yet.
+
+```bash
+git clone https://github.com/paakaer/scaletta.git
+```
+
+```bash
+cd scaletta && cargo install --locked --path crates/scaletta
+```
+
+This puts `scaletta` in `~/.cargo/bin`. After updating the code, run the
+`cargo install` line again.
+
+Inside a checkout you can also run it without installing: `cargo run -- <arguments>`
+does the same as `scaletta <arguments>`.
 
 ## Connect it to Spotify
 
@@ -70,34 +99,41 @@ The app's settings page shows the **Client ID** and, behind "View client secret"
 
 ### 2. Tell scaletta about the app
 
-Copy [`config.example.toml`](config.example.toml) to your configuration folder as
-`config.toml` and put the two values in:
+Copy [`config.example.toml`](config.example.toml) to scaletta's folder as `config.toml`
+and put the two values in. [Where things are kept](#where-things-are-kept) says where
+that folder is on your system; on Linux it is `~/.config/scaletta/`.
 
-| System | File |
-|---|---|
-| Linux | `~/.config/scaletta/config.toml` |
-| macOS | `~/Library/Application Support/scaletta/config.toml` |
-| Windows | `%APPDATA%\scaletta\config.toml` |
+```toml
+[spotify]
+client_id = "your-client-id"
+client_secret = "your-client-secret"
+```
 
-To keep the files elsewhere, set `SCALETTA_DIR` to a folder of your choice. The two
-values can also come from the environment variables `SCALETTA_CLIENT_ID` and
+The two values can also come from the environment variables `SCALETTA_CLIENT_ID` and
 `SCALETTA_CLIENT_SECRET`.
 
 ### 3. Log in
 
 ```bash
-cargo run -- auth login
+scaletta auth login
 ```
 
 This prints a link. Open it in a browser **on the same computer**, approve the request,
-and the terminal reports that you are logged in. The login is saved next to
-`config.toml` as `token.json`, readable only by you.
+and the terminal reports that you are logged in.
+
+**On a server without a screen**, the browser on your own computer has to reach the
+server. Connect with this instead of your usual `ssh` command, run `scaletta auth login`
+in that session, and open the link on your own computer:
+
+```bash
+ssh -L 8888:127.0.0.1:8888 you@your-server
+```
 
 Spotify ends every login after 180 days, so this has to be repeated twice a year.
 Check how long is left with:
 
 ```bash
-cargo run -- auth status
+scaletta auth status
 ```
 
 ### 4. Look around
@@ -106,28 +142,21 @@ These commands only read. A show or playlist can be given as its ID, its share l
 its URI.
 
 ```bash
-cargo run -- spotify episodes https://open.spotify.com/show/6BRSvIBNQnB68GuoXJRCnQ
+scaletta spotify episodes https://open.spotify.com/show/6BRSvIBNQnB68GuoXJRCnQ
 ```
 
 ```bash
-cargo run -- spotify search 'genre:"indie pop"' --limit 5
+scaletta spotify search 'genre:"indie pop"' --limit 5
 ```
 
 ```bash
-cargo run -- spotify top-tracks --range medium --count 10
-```
-
-```bash
-cargo run -- spotify playlist <playlist link>
+scaletta spotify top-tracks --range medium --count 10
 ```
 
 `top-tracks` needs the login. The others also work without one, using only the app's
 own credentials.
 
 ## Daily Drive
-
-Daily Drive fills one of your playlists with the newest episodes of your podcasts,
-mixed with music.
 
 ### 1. Set it up
 
@@ -169,10 +198,17 @@ Your top tracks and playlists are music you know; genres bring in music you may 
 When genres are set, about half the songs come from each side, and no song appears
 twice.
 
+In a pattern, `P` is a podcast episode and `M` is a song, and the pattern repeats until
+the items run out. To see how one lays out a playlist, without touching Spotify:
+
+```bash
+scaletta dailydrive preview --pattern PMMM --episodes 3 --tracks 9
+```
+
 ### 2. Look before it writes
 
 ```bash
-cargo run -- dailydrive run --dry-run
+scaletta dailydrive run --dry-run
 ```
 
 This prints the playlist it would build and changes nothing.
@@ -180,7 +216,7 @@ This prints the playlist it would build and changes nothing.
 ### 3. Run it
 
 ```bash
-cargo run -- dailydrive run
+scaletta dailydrive run
 ```
 
 This replaces the playlist's contents. If any lookup fails, the run stops and the
@@ -192,56 +228,106 @@ Some shows publish many times a day. To bring in newer episodes without changing
 music:
 
 ```bash
-cargo run -- dailydrive run --podcasts-only
+scaletta dailydrive run --podcasts-only
 ```
 
 This keeps the songs chosen by the last full run. When the shows have nothing newer
 than what the playlist already holds, it changes nothing, so it is safe to run often.
 Before any full run has happened it behaves like a full run.
 
-scaletta remembers what the last run wrote in `dailydrive-state.json`, next to
-`config.toml`. A podcast refresh reuses the saved songs as they are, so after changing
-settings such as `songs` or the music sources, do a full run to apply them.
+A podcast refresh reuses the saved songs as they are, so after changing settings such
+as `songs` or the music sources, do a full run to apply them.
 
-### 5. Run it on a schedule
+## Run it on a server
 
-Install the program so it can run without `cargo`. This puts `scaletta` in
-`~/.cargo/bin`:
+scaletta is a single file that starts, does its work and exits. It needs no container
+and no service: the system's scheduler runs it.
 
-```bash
-cargo install --locked --path crates/scaletta
-```
-
-On Linux or macOS, `crontab -e` opens your schedule. These two lines choose new songs
-every morning at 04:00 and look for newer episodes at five past every hour, in the
-computer's own time zone:
+On Linux, `crontab -e` opens your schedule. These two lines choose new songs every
+morning at 04:00 and look for newer episodes at five past every hour:
 
 ```text
-0 4 * * * $HOME/.cargo/bin/scaletta dailydrive run >> $HOME/scaletta.log 2>&1
-5 * * * * $HOME/.cargo/bin/scaletta dailydrive run --podcasts-only >> $HOME/scaletta.log 2>&1
+0 4 * * * /usr/local/bin/scaletta dailydrive run >> $HOME/scaletta.log 2>&1
+5 * * * * /usr/local/bin/scaletta dailydrive run --podcasts-only >> $HOME/scaletta.log 2>&1
 ```
+
+If you built it yourself, the program is at `$HOME/.cargo/bin/scaletta` instead.
 
 Things to know:
 
-- The computer has to be on at those times.
-- Keep the two jobs on different minutes, as above, so they never run at once.
-- Spotify ends the login after 180 days. From then on the log shows
-  `the Spotify login has expired`; run `scaletta auth login` again. `scaletta auth status`
-  tells you ahead of time.
-- After updating the code, run the `cargo install` line again.
+- **Time zone.** Times are in the server's own time zone, and most servers run on UTC.
+  `date` shows what the server thinks the time is.
+- **Different minutes.** Keep the two jobs on different minutes, as above, so they
+  never run at once.
+- **The login expires.** After 180 days the log shows
+  `the Spotify login has expired`, and nothing else tells you. Run `scaletta auth login`
+  again; `scaletta auth status` tells you ahead of time.
+- **The same user.** Schedule the jobs as the user who ran `scaletta auth login`,
+  because the login is kept in that user's folder.
 
-### If something fails
+## Commands
+
+Every command explains itself with `--help`.
+
+| Command | What it does | Changes anything on Spotify? |
+|---|---|---|
+| `scaletta auth login` | Logs in through the browser. | No |
+| `scaletta auth status` | Says whether you are logged in and for how much longer. | No |
+| `scaletta auth logout` | Forgets the saved login. | No |
+| `scaletta dailydrive run` | Builds the playlist and replaces its contents. | **Yes** |
+| `scaletta dailydrive run --dry-run` | Shows the playlist it would build. | No |
+| `scaletta dailydrive run --podcasts-only` | Brings in newer episodes, keeping the songs. | **Yes**, if there are any |
+| `scaletta dailydrive preview` | Shows how a pattern lays out placeholder items. | No |
+| `scaletta spotify episodes <show>` | Lists a show's newest episodes. | No |
+| `scaletta spotify search <query>` | Searches for tracks. | No |
+| `scaletta spotify top-tracks` | Lists your most played tracks. | No |
+| `scaletta spotify playlist <playlist>` | Lists the songs in a playlist. | No |
+
+## Where things are kept
+
+Everything lives in one folder:
+
+| System | Folder |
+|---|---|
+| Linux | `~/.config/scaletta/` |
+| macOS | `~/Library/Application Support/scaletta/` |
+| Windows | `%APPDATA%\scaletta\` |
+
+Set the environment variable `SCALETTA_DIR` to use a different one.
+
+| File | What it is | Who writes it |
+|---|---|---|
+| `config.toml` | Your settings, including the app's secret. | You |
+| `token.json` | The Spotify login. Readable only by you. | `scaletta auth login` |
+| `dailydrive-state.json` | What the last Daily Drive run put in the playlist. | `scaletta dailydrive run` |
+
+Treat the first two like passwords.
+
+## If something fails
 
 | Message | What to do |
 |---|---|
-| `no Spotify client ID` | Create `config.toml` as in step 2. The message names the exact path. |
+| `no Spotify client ID` | Create `config.toml` as in [step 2](#2-tell-scaletta-about-the-app). The message names the exact path. |
 | `not logged in to Spotify` | Run `scaletta auth login`. |
 | `the Spotify login has expired or was revoked` | Run `scaletta auth login` again. |
 | `Daily Drive is not set up yet` | Add a `[dailydrive]` section to `config.toml`. |
 | `Spotify answered 403: User not registered in the Developer Dashboard` | On the app's settings page, add your Spotify account under User Management. |
 | The browser shows `INVALID_CLIENT: Invalid redirect URI` | The redirect URI in the dashboard and in `config.toml` must be identical. |
+| After logging in on a server, the browser cannot reach `127.0.0.1` | The SSH connection was made without `-L 8888:127.0.0.1:8888`. See [step 3](#3-log-in). |
 
-## Layout
+## Roadmap
+
+Planned, roughly in this order:
+
+- **Alerts**: a message when a scheduled run fails or the login is about to expire.
+- **Listening history**: Spotify only shows your last 50 plays. Recording them on a
+  schedule keeps everything, for statistics whenever you want them.
+- **Forgotten favourites**: a playlist of all-time favourites you have not played
+  lately.
+- **Monthly time capsule**: each month's most played tracks saved to their own
+  playlist.
+
+## Development
 
 The repository is a Cargo workspace.
 
@@ -249,9 +335,7 @@ The repository is a Cargo workspace.
 |---|---|
 | `crates/scaletta` | The `scaletta` command-line program. One subcommand per feature. |
 | `crates/scaletta-core` | Shared pieces: data model, configuration, Spotify login and API client. |
-| `crates/scaletta-dailydrive` | Daily Drive: the podcast-and-music playlist. |
-
-## Development
+| `crates/scaletta-dailydrive` | Daily Drive. |
 
 ```bash
 cargo build
@@ -270,8 +354,10 @@ cargo fmt --all
 ```
 
 `cargo test` needs neither network nor credentials: Spotify is replaced by a local
-fake. A few extra checks run against the real Spotify and are skipped by default. They
-need the app credentials from step 2, but no login:
+fake. GitHub runs the format check, the lints and the tests on every pull request.
+
+A few extra checks run against the real Spotify and are skipped by default. They need
+the app's credentials, but no login:
 
 ```bash
 cargo test -p scaletta-core --test live -- --ignored
@@ -279,6 +365,14 @@ cargo test -p scaletta-core --test live -- --ignored
 
 The default branch is `master`. Changes arrive as pull requests from plainly named
 branches, for example `spotify-client`.
+
+### Making a release
+
+1. Set `version` in the root `Cargo.toml` and merge that.
+2. On GitHub, open **Actions**, choose **Release**, press **Run workflow** and type the
+   same version with a `v` in front, for example `v0.1.0`.
+
+The workflow builds the Linux programs and publishes them on the releases page.
 
 ## Credits
 
