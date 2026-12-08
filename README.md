@@ -678,11 +678,16 @@ branches, for example `spotify-client`.
 
 ### Making a release
 
-1. Set `version` in the root `Cargo.toml` and merge that.
-2. On GitHub, open **Actions**, choose **Release**, press **Run workflow** and type the
-   same version with a `v` in front, for example `v0.1.0`.
+Set `version` in the root `Cargo.toml`, run `cargo build` so that `Cargo.lock` follows,
+and merge that. Nothing else is needed.
 
-The workflow builds the Linux programs and publishes them on the releases page.
+When the change reaches `master`, the **Release** workflow sees a version that has no
+release yet. It builds the Linux programs and publishes them on the releases page under
+the version with a `v` in front, for example `v0.2.0`. A merge that leaves the version
+alone publishes nothing.
+
+If a release fails part-way, open **Actions** on GitHub, choose **Release** and press
+**Run workflow** on `master`. It makes the same check again.
 
 ## Credits
 

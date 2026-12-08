@@ -49,10 +49,13 @@ cargo fmt --all
 All four must pass before committing. GitHub runs the last three on every pull request
 (`.github/workflows/ci.yml`).
 
-`.github/workflows/release.yml` builds the downloadable programs. Its build job also
-runs on pull requests that change that file or `Cargo.lock`, because a new dependency
-is what usually breaks a build on one of the release machines. In both workflows, actions are pinned to
-a commit ID with the version in a comment; keep it that way when updating them.
+`.github/workflows/release.yml` builds the downloadable programs and publishes them.
+It publishes by itself when a change to the root `Cargo.toml` reaches `master` with a
+`version` that has no release yet, so merging a version change is a release. Its build
+job also runs on pull requests that change the workflow file or `Cargo.lock`, because a new
+dependency is what usually breaks a build on one of the release machines. In both
+workflows, actions are pinned to a commit ID with the version in a comment; keep it
+that way when updating them.
 
 `cargo test` uses a local fake of Spotify (`mockito`) and needs no network. Checks
 against the real Spotify live in `crates/scaletta-core/tests/live.rs` and are skipped
