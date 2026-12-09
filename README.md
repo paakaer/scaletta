@@ -106,12 +106,17 @@ Setup asks a few questions and writes the settings file for you. It:
 
 1. asks for your Spotify app's client ID and secret, and checks them with Spotify;
 2. logs you in through the browser;
-3. sets up Daily Drive: it can create the playlist, finds your podcasts by name, and
-   asks about the music;
+3. sets up Daily Drive: it can create the playlist, lists the podcasts you follow on
+   Spotify so you can pick from them, finds any other podcast by name, and asks about
+   the music;
 4. sets up alerts and sends a test message.
 
 Every step after the first can be skipped. You still have to create the Spotify app
 yourself, which setup explains; it is step 1 of the next section.
+
+The list of podcasts you follow needs you to be logged in. A login made before
+scaletta could read that list lacks the permission for it; setup then offers to log
+you in again, which grants it. Without a login, podcasts are added by name or link.
 
 Setup can be run again. It keeps the previous file as `config.toml.bak`, but settings
 it does not ask about, such as `[rediscover]`, are not carried over to the new file.
