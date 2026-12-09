@@ -16,7 +16,7 @@ use scaletta_core::{
 };
 use scaletta_dailydrive::{EpisodeMode, MixPattern};
 
-use crate::prompt::{Prompter, Terminal, ask_or, ask_until, choose, confirm};
+use crate::prompt::{Prompter, Terminal, ask_or, ask_until, choose, choose_many, confirm};
 use crate::session;
 
 /// How long the browser login may take.
@@ -66,6 +66,9 @@ pub trait Backend {
 
     /// Looks up a show from its ID, link or URI.
     fn show(&mut self, spotify: &SpotifyConfig, reference: &str) -> Result<Show>;
+
+    /// All the podcasts the logged-in user follows.
+    fn followed_shows(&mut self, spotify: &SpotifyConfig) -> Result<Vec<Show>>;
 
     /// Creates an empty playlist in the user's library.
     fn create_playlist(&mut self, spotify: &SpotifyConfig, name: &str) -> Result<Playlist>;
@@ -414,9 +417,25 @@ fn ask_podcasts(
     logged_in: bool,
 ) -> Result<Vec<PodcastAnswer>> {
     prompter.say("");
-    prompter.say("Now your podcasts. For each one, type part of its name or paste its link.");
-
     let mut podcasts: Vec<PodcastAnswer> = Vec::new();
+
+    // Spotify says what someone follows only to that person, logged in.
+    let picked = if logged_in {
+        pick_followed(prompter, backend, spotify)?
+    } else {
+        None
+    };
+    // `None` is "there was no list", which is not the same as picking nothing.
+    let listed = picked.is_some();
+    for show in picked.unwrap_or_default() {
+        add_podcast(prompter, &mut podcasts, show, logged_in)?;
+    }
+
+    prompter.say(if listed {
+        "To add a podcast that is not on that list, type part of its name or paste its link."
+    } else {
+        "Now your podcasts. For each one, type part of its name or paste its link."
+    });
     loop {
         let typed = prompter.ask("Podcast (Enter when you have added them all)")?;
         if typed.is_empty() {
@@ -426,41 +445,92 @@ fn ask_podcasts(
         let Some(show) = find_show(prompter, backend, spotify, &typed)? else {
             continue;
         };
-        if podcasts.iter().any(|podcast| podcast.show.id == show.id) {
-            prompter.say(&format!("{} is already on the list.", show.name));
-            continue;
-        }
-
-        let pinned = confirm(
-            prompter,
-            &format!("Always play {} first, before everything else", show.name),
-            false,
-        )?;
-        // The other modes depend on what Spotify knows you have heard,
-        // which it only tells a logged-in user.
-        let mode = if logged_in {
-            let choice = choose(
-                prompter,
-                "Which episode of it?",
-                &[
-                    "The newest",
-                    "The oldest one I have not finished",
-                    "The newest, but leave it out once I have finished it",
-                ],
-                0,
-            )?;
-            [
-                EpisodeMode::Newest,
-                EpisodeMode::OldestUnplayed,
-                EpisodeMode::AlternateIfFinished,
-            ][choice]
-        } else {
-            EpisodeMode::Newest
-        };
-
-        prompter.say(&format!("Added {}.", show.name));
-        podcasts.push(PodcastAnswer { show, pinned, mode });
+        add_podcast(prompter, &mut podcasts, show, logged_in)?;
     }
+}
+
+/// Shows the podcasts the user follows on Spotify and returns the ones they
+/// pick, in the order picked.
+///
+/// `None` means there was no list to pick from: the user follows none, or
+/// Spotify could not be asked. Either is said, and setup goes on by name.
+fn pick_followed(
+    prompter: &mut dyn Prompter,
+    backend: &mut dyn Backend,
+    spotify: &SpotifyConfig,
+) -> Result<Option<Vec<Show>>> {
+    let followed = match backend.followed_shows(spotify) {
+        Ok(followed) => followed,
+        Err(error) => {
+            prompter.say(&format!(
+                "The podcasts you follow could not be looked up: {error:#}"
+            ));
+            return Ok(None);
+        }
+    };
+    if followed.is_empty() {
+        prompter
+            .say("You do not follow any podcasts on Spotify, so there is no list to pick from.");
+        return Ok(None);
+    }
+
+    let names: Vec<&str> = followed.iter().map(|show| show.name.as_str()).collect();
+    let chosen = choose_many(
+        prompter,
+        "Now your podcasts. These are the ones you follow on Spotify. Which should go in?",
+        &names,
+    )?;
+    Ok(Some(
+        chosen
+            .into_iter()
+            .filter_map(|position| followed.get(position).cloned())
+            .collect(),
+    ))
+}
+
+/// Asks the questions that go with one podcast and puts it on the list. A
+/// podcast that is already there is not added a second time.
+fn add_podcast(
+    prompter: &mut dyn Prompter,
+    podcasts: &mut Vec<PodcastAnswer>,
+    show: Show,
+    logged_in: bool,
+) -> Result<()> {
+    if podcasts.iter().any(|podcast| podcast.show.id == show.id) {
+        prompter.say(&format!("{} is already on the list.", show.name));
+        return Ok(());
+    }
+
+    let pinned = confirm(
+        prompter,
+        &format!("Always play {} first, before everything else", show.name),
+        false,
+    )?;
+    // The other modes depend on what Spotify knows you have heard,
+    // which it only tells a logged-in user.
+    let mode = if logged_in {
+        let choice = choose(
+            prompter,
+            "Which episode of it?",
+            &[
+                "The newest",
+                "The oldest one I have not finished",
+                "The newest, but leave it out once I have finished it",
+            ],
+            0,
+        )?;
+        [
+            EpisodeMode::Newest,
+            EpisodeMode::OldestUnplayed,
+            EpisodeMode::AlternateIfFinished,
+        ][choice]
+    } else {
+        EpisodeMode::Newest
+    };
+
+    prompter.say(&format!("Added {}.", show.name));
+    podcasts.push(PodcastAnswer { show, pinned, mode });
+    Ok(())
 }
 
 /// Turns what the user typed into a show: looked up directly when it is a
@@ -751,6 +821,11 @@ impl Backend for RealBackend {
         Ok(client.show(reference, spotify.market.as_deref())?)
     }
 
+    fn followed_shows(&mut self, spotify: &SpotifyConfig) -> Result<Vec<Show>> {
+        let mut client = session::client(spotify, &self.paths)?;
+        Ok(client.followed_shows()?)
+    }
+
     fn create_playlist(&mut self, spotify: &SpotifyConfig, name: &str) -> Result<Playlist> {
         let mut client = session::client(spotify, &self.paths)?;
         Ok(client.create_playlist(name, "Filled by scaletta's Daily Drive.", false)?)
@@ -786,6 +861,7 @@ mod tests {
     const PLAYLIST_LINK: &str = "https://open.spotify.com/playlist/34nCFkIuIkiFF4W5dJKiTi";
     const NEWS: &str = "6BRSvIBNQnB68GuoXJRCnQ";
     const TALK: &str = "6z4NLXyHPga1UmSJsPK7G1";
+    const HISTORY: &str = "4rOoJ6Egrf8K2IrywzwOMk";
 
     /// Plays Spotify and the alert services, and notes what was asked.
     #[derive(Default)]
@@ -797,6 +873,10 @@ mod tests {
         days_left: Option<u64>,
         /// How many times the browser login fails before it works.
         login_failures: u32,
+        /// The podcasts the user follows on Spotify.
+        followed: Vec<Show>,
+        /// Whether Spotify refuses to say what the user follows.
+        followed_fails: bool,
         alerts_fail: bool,
     }
 
@@ -838,6 +918,14 @@ mod tests {
             } else {
                 bail!("Spotify answered 404: Resource not found")
             }
+        }
+
+        fn followed_shows(&mut self, _: &SpotifyConfig) -> Result<Vec<Show>> {
+            self.calls.push("followed".to_string());
+            if self.followed_fails {
+                bail!("Spotify answered 403: Insufficient client scope");
+            }
+            Ok(self.followed.clone())
         }
 
         fn create_playlist(&mut self, _: &SpotifyConfig, name: &str) -> Result<Playlist> {
@@ -1117,6 +1205,141 @@ mod tests {
         assert!(shown.contains("Nothing found for \"nothing like this\""));
         assert!(shown.contains("NPR News Now is already on the list."));
         assert!(backend.calls.contains(&"create Daily Drive".to_string()));
+        // Logged in but following nothing: said, and then by name as usual.
+        assert!(shown.contains("You do not follow any podcasts on Spotify"));
+        assert!(shown.contains("Now your podcasts. For each one, type part of its name"));
+    }
+
+    /// The answers up to the podcasts for someone who is already logged in:
+    /// credentials, no country, keep the login, set up Daily Drive, create
+    /// the playlist.
+    const LOGGED_IN_TO_PODCASTS: [&str; 6] = ["my-id", "my-secret", "", "", "y", "1"];
+
+    /// The answers after the podcasts: default songs, top tracks, no genres,
+    /// default pattern, no alerts.
+    const AFTER_PODCASTS: [&str; 5] = ["", "", "", "", "n"];
+
+    fn following(shows: Vec<Show>) -> FakeBackend {
+        FakeBackend {
+            days_left: Some(120),
+            followed: shows,
+            ..FakeBackend::default()
+        }
+    }
+
+    #[test]
+    fn followed_podcasts_are_listed_and_picked_by_number() {
+        let mut backend = following(vec![
+            show(NEWS, "NPR News Now"),
+            show(TALK, "Freakonomics \"Radio\""),
+            show(HISTORY, "History Hour"),
+        ]);
+        let picking = [
+            "3, 1", // History Hour, then NPR News Now
+            "",     // History Hour: not pinned
+            "",     // its newest episode
+            "y",    // NPR News Now: always first
+            "2",    // the oldest unfinished
+            "news", // one more, by name
+            "1",    // NPR News Now again: refused
+            "",     // done with podcasts
+        ];
+        let answers = then(&LOGGED_IN_TO_PODCASTS, &then(&picking, &AFTER_PODCASTS));
+        let (result, prompter) = talk(&mut backend, &answers);
+        let daily = result.unwrap().daily_drive.unwrap();
+
+        // In the order picked, not the order listed.
+        assert_eq!(
+            daily.podcasts,
+            [
+                PodcastAnswer {
+                    show: show(HISTORY, "History Hour"),
+                    pinned: false,
+                    mode: EpisodeMode::Newest,
+                },
+                PodcastAnswer {
+                    show: show(NEWS, "NPR News Now"),
+                    pinned: true,
+                    mode: EpisodeMode::OldestUnplayed,
+                },
+            ]
+        );
+        let shown = prompter.shown();
+        assert!(shown.contains("These are the ones you follow on Spotify."));
+        assert!(shown.contains("  2. Freakonomics \"Radio\""));
+        assert!(shown.contains("To add a podcast that is not on that list"));
+        assert!(shown.contains("NPR News Now is already on the list."));
+        assert!(!shown.contains("Now your podcasts. For each one"));
+        assert!(backend.calls.contains(&"followed".to_string()));
+    }
+
+    #[test]
+    fn picking_none_of_the_followed_podcasts_leaves_adding_by_link() {
+        let mut backend = following(vec![show(NEWS, "NPR News Now")]);
+        let link = format!("https://open.spotify.com/show/{TALK}");
+        let picking = [
+            "",            // none of the followed ones
+            link.as_str(), // another one, pasted
+            "",            // not pinned
+            "",            // the newest episode
+            "",            // done with podcasts
+        ];
+        let answers = [
+            &LOGGED_IN_TO_PODCASTS[..],
+            &picking[..],
+            &AFTER_PODCASTS[..],
+        ]
+        .concat();
+        let (result, _) = talk(&mut backend, &answers);
+        let daily = result.unwrap().daily_drive.unwrap();
+
+        assert_eq!(daily.podcasts.len(), 1);
+        assert_eq!(daily.podcasts[0].show.id, TALK);
+    }
+
+    #[test]
+    fn a_wrong_number_among_the_followed_podcasts_is_asked_again() {
+        let mut backend = following(vec![show(NEWS, "NPR News Now"), show(HISTORY, "History")]);
+        // 3 is not on the list; "all" then takes both, with two questions each.
+        let picking = ["1, 3", "all", "", "", "", "", ""];
+        let answers = then(&LOGGED_IN_TO_PODCASTS, &then(&picking, &AFTER_PODCASTS));
+        let (result, prompter) = talk(&mut backend, &answers);
+        let daily = result.unwrap().daily_drive.unwrap();
+
+        assert!(
+            prompter
+                .shown()
+                .contains("\"3\" is not a number from 1 to 2.")
+        );
+        let names: Vec<&str> = daily
+            .podcasts
+            .iter()
+            .map(|podcast| podcast.show.name.as_str())
+            .collect();
+        assert_eq!(names, ["NPR News Now", "History"]);
+    }
+
+    #[test]
+    fn when_the_followed_podcasts_cannot_be_read_setup_goes_on_by_name() {
+        let mut backend = FakeBackend {
+            followed_fails: true,
+            ..following(vec![show(NEWS, "NPR News Now")])
+        };
+        // Search, take the second result, defaults, done.
+        let picking = ["news", "2", "", "", ""];
+        let answers = then(&LOGGED_IN_TO_PODCASTS, &then(&picking, &AFTER_PODCASTS));
+        let (result, prompter) = talk(&mut backend, &answers);
+        let daily = result.unwrap().daily_drive.unwrap();
+
+        assert_eq!(daily.podcasts.len(), 1);
+        assert_eq!(daily.podcasts[0].show.name, "Other News");
+        let shown = prompter.shown();
+        assert!(shown.contains(
+            "The podcasts you follow could not be looked up: \
+             Spotify answered 403: Insufficient client scope"
+        ));
+        assert!(shown.contains("Now your podcasts. For each one, type part of its name"));
+        assert!(!shown.contains("These are the ones you follow"));
     }
 
     #[test]
@@ -1152,6 +1375,8 @@ mod tests {
         assert_eq!(daily.pattern.to_string(), "PMMMM");
         assert!(!prompter.shown().contains("Which episode of it?"));
         assert!(!backend.calls.iter().any(|call| call.starts_with("create")));
+        // Spotify would not say what an anonymous visitor follows.
+        assert!(!backend.calls.contains(&"followed".to_string()));
     }
 
     #[test]
