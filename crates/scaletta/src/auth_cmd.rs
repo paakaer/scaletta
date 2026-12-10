@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use scaletta_core::{Authenticator, Config, Paths, SCOPES, TokenStore, UserToken, login, unix_now};
 
@@ -34,7 +34,10 @@ pub fn run(command: AuthCommand) -> Result<()> {
 
     match command {
         AuthCommand::Login { timeout_secs } => {
-            let config = Config::load(&paths)?;
+            let config = Config::load(&paths).context(
+                "logging in needs your Spotify app's client ID and secret; \
+                 `scaletta setup` asks for them",
+            )?;
             let auth = Authenticator::new(&config.spotify);
             let redirect_uri = &config.spotify.redirect_uri;
 
@@ -87,9 +90,13 @@ pub fn run(command: AuthCommand) -> Result<()> {
         AuthCommand::Status { fail_within } => {
             let token = store.load()?;
             let now = unix_now();
-            print!("{}", status(token.as_ref(), now));
+            // Without the app's settings the login can be neither used nor
+            // renewed, so status says so instead of only reading token.json.
+            let app_problem = Config::load(&paths).err().map(|error| error.to_string());
+            let app_problem = app_problem.as_deref();
+            print!("{}", status(token.as_ref(), now, app_problem));
             if let Some(days) = fail_within {
-                if let Some(problem) = login_problem(token.as_ref(), now, days) {
+                if let Some(problem) = login_problem(token.as_ref(), now, days, app_problem) {
                     bail!(problem);
                 }
             }
@@ -108,14 +115,23 @@ pub fn run(command: AuthCommand) -> Result<()> {
     Ok(())
 }
 
-/// Says what is wrong with the login if it is missing, over, or ends within
-/// `days`. Returns `None` when it has longer than that to run.
-fn login_problem(token: Option<&UserToken>, now: u64, days: u64) -> Option<String> {
+/// Says what is wrong with the login if it is missing, over, ends within
+/// `days`, or cannot be used because the app's settings are missing
+/// (`app_problem`). Returns `None` when it has longer than that to run.
+fn login_problem(
+    token: Option<&UserToken>,
+    now: u64,
+    days: u64,
+    app_problem: Option<&str>,
+) -> Option<String> {
     let Some(token) = token else {
         return Some("not logged in to Spotify; run `scaletta auth login`".to_string());
     };
     if now >= token.login_expires_at() {
         return Some("the Spotify login has expired; run `scaletta auth login`".to_string());
+    }
+    if let Some(problem) = app_problem {
+        return Some(format!("the Spotify login cannot be used: {problem}"));
     }
     let left = token.login_days_left(now);
     (left <= days).then(|| {
@@ -123,8 +139,9 @@ fn login_problem(token: Option<&UserToken>, now: u64, days: u64) -> Option<Strin
     })
 }
 
-/// Describes the saved login in words.
-fn status(token: Option<&UserToken>, now: u64) -> String {
+/// Describes the saved login in words. `app_problem` is why the app's
+/// settings could not be read, if they could not.
+fn status(token: Option<&UserToken>, now: u64, app_problem: Option<&str>) -> String {
     let Some(token) = token else {
         return "Not logged in. Run `scaletta auth login`.\n".to_string();
     };
@@ -140,11 +157,24 @@ fn status(token: Option<&UserToken>, now: u64) -> String {
         report.push_str("That is soon: run `scaletta auth login` whenever it suits you.\n");
     }
 
+    if let Some(problem) = app_problem {
+        report.push_str(&format!(
+            "But scaletta cannot use or renew it without your Spotify app's settings: {problem}\n\
+             Only the app that made this login can renew it, so put back that app's client ID \
+             and secret.\n"
+        ));
+    }
+
     let missing = token.missing_scopes(SCOPES);
     if !missing.is_empty() {
+        let first = if app_problem.is_some() {
+            "Then run"
+        } else {
+            "Run"
+        };
         report.push_str(&format!(
             "This login lacks permissions scaletta now uses ({}). \
-             Run `scaletta auth login` to grant them.\n",
+             {first} `scaletta auth login` to grant them.\n",
             missing.join(", ")
         ));
     }
@@ -170,14 +200,14 @@ mod tests {
     #[test]
     fn says_so_when_nobody_is_logged_in() {
         assert_eq!(
-            status(None, 0),
+            status(None, 0, None),
             "Not logged in. Run `scaletta auth login`.\n"
         );
     }
 
     #[test]
     fn counts_down_the_days_until_the_next_browser_login() {
-        let report = status(Some(&token(SCOPES)), 30 * DAY);
+        let report = status(Some(&token(SCOPES)), 30 * DAY, None);
         assert_eq!(
             report,
             "Logged in. Spotify will ask you to log in again in 150 days.\n"
@@ -186,14 +216,14 @@ mod tests {
 
     #[test]
     fn warns_when_the_login_is_about_to_run_out() {
-        let report = status(Some(&token(SCOPES)), 170 * DAY);
+        let report = status(Some(&token(SCOPES)), 170 * DAY, None);
         assert!(report.contains("in 10 days"), "{report}");
         assert!(report.contains("That is soon"), "{report}");
     }
 
     #[test]
     fn an_expired_login_is_not_reported_as_logged_in() {
-        let report = status(Some(&token(SCOPES)), 180 * DAY);
+        let report = status(Some(&token(SCOPES)), 180 * DAY, None);
         assert_eq!(
             report,
             "The login has expired. Run `scaletta auth login`.\n"
@@ -203,28 +233,44 @@ mod tests {
     #[test]
     fn a_login_with_time_left_is_no_problem() {
         let token = token(SCOPES);
-        assert_eq!(login_problem(Some(&token), 30 * DAY, 7), None);
+        assert_eq!(login_problem(Some(&token), 30 * DAY, 7, None), None);
         // 172 days in, 8 days are left: still fine for a 7-day warning.
-        assert_eq!(login_problem(Some(&token), 172 * DAY - 1, 7), None);
+        assert_eq!(login_problem(Some(&token), 172 * DAY - 1, 7, None), None);
     }
 
     #[test]
     fn a_login_about_to_end_missing_or_over_is_a_problem() {
         let token = token(SCOPES);
-        let soon = login_problem(Some(&token), 175 * DAY, 7).unwrap();
+        let soon = login_problem(Some(&token), 175 * DAY, 7, None).unwrap();
         assert!(soon.contains("ends in 5 days"), "{soon}");
 
-        let over = login_problem(Some(&token), 200 * DAY, 7).unwrap();
+        let over = login_problem(Some(&token), 200 * DAY, 7, None).unwrap();
         assert!(over.contains("has expired"), "{over}");
 
-        let missing = login_problem(None, 0, 7).unwrap();
+        let missing = login_problem(None, 0, 7, None).unwrap();
         assert!(missing.contains("not logged in"), "{missing}");
     }
 
     #[test]
     fn points_out_permissions_added_since_the_login() {
-        let report = status(Some(&token(&["user-top-read"])), DAY);
+        let report = status(Some(&token(&["user-top-read"])), DAY, None);
         assert!(report.contains("playlist-modify-private"), "{report}");
         assert!(!report.contains("user-top-read"), "{report}");
+    }
+
+    #[test]
+    fn a_login_without_the_app_settings_cannot_be_used() {
+        let problem = "configuration problem: no Spotify client ID";
+        let report = status(Some(&token(&["user-top-read"])), DAY, Some(problem));
+        assert!(report.contains("cannot use or renew it"), "{report}");
+        assert!(report.contains(problem), "{report}");
+        assert!(
+            report.contains("Then run `scaletta auth login`"),
+            "{report}"
+        );
+
+        let failure = login_problem(Some(&token(SCOPES)), DAY, 7, Some(problem)).unwrap();
+        assert!(failure.contains("cannot be used"), "{failure}");
+        assert!(failure.contains(problem), "{failure}");
     }
 }
