@@ -20,6 +20,7 @@ pub const SCOPES: &[&str] = &[
     "user-top-read",
     SCOPE_RECENTLY_PLAYED,
     SCOPE_PLAYBACK_POSITION,
+    SCOPE_LIBRARY,
 ];
 
 /// Lets scaletta see which podcast episodes the user has finished.
@@ -27,6 +28,10 @@ pub const SCOPE_PLAYBACK_POSITION: &str = "user-read-playback-position";
 
 /// Lets scaletta see the tracks the user played last.
 pub const SCOPE_RECENTLY_PLAYED: &str = "user-read-recently-played";
+
+/// Lets scaletta see the podcasts the user follows. Spotify has no narrower
+/// permission: this one covers reading everything saved in the library.
+pub const SCOPE_LIBRARY: &str = "user-library-read";
 
 /// Talks to Spotify's account service on behalf of one developer app.
 #[derive(Clone)]

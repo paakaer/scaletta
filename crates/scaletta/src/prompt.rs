@@ -16,7 +16,7 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use anyhow::{Result, bail};
 use console::Term;
 use dialoguer::theme::ColorfulTheme;
-use dialoguer::{Confirm, Input, Password, Select};
+use dialoguer::{Confirm, Input, MultiSelect, Password, Select};
 use indicatif::ProgressBar;
 
 use crate::ui;
@@ -99,6 +99,49 @@ pub trait Prompter {
             }
         }
     }
+
+    /// Offers a list of options and returns the positions of the ones
+    /// chosen, counting from zero. Choosing none is allowed. Typed as text,
+    /// the positions come in the order typed, and `all` chooses every one.
+    fn choose_many(&mut self, question: &str, options: &[&str]) -> Result<Vec<usize>> {
+        self.say(question);
+        for (index, option) in options.iter().enumerate() {
+            self.say(&format!("  {}. {option}", index + 1));
+        }
+        loop {
+            let answer = self.ask(
+                "Their numbers, separated by spaces or commas (\"all\" for all, Enter for none)",
+            )?;
+            match parse_choices(&answer, options.len()) {
+                Ok(chosen) => return Ok(chosen),
+                Err(problem) => self.warn(&problem),
+            }
+        }
+    }
+}
+
+/// Reads an answer such as `2, 5 1` or `all` into positions counted from
+/// zero. A number typed twice counts once.
+fn parse_choices(text: &str, count: usize) -> Result<Vec<usize>, String> {
+    if text.eq_ignore_ascii_case("all") {
+        return Ok((0..count).collect());
+    }
+
+    let mut chosen = Vec::new();
+    let words = text
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|word| !word.is_empty());
+    for word in words {
+        match word.parse::<usize>() {
+            Ok(number) if (1..=count).contains(&number) => {
+                if !chosen.contains(&(number - 1)) {
+                    chosen.push(number - 1);
+                }
+            }
+            _ => return Err(format!("{word:?} is not a number from 1 to {count}.")),
+        }
+    }
+    Ok(chosen)
 }
 
 /// Asks until `read` accepts the answer. `read` turns the text into a value
@@ -286,6 +329,19 @@ impl Prompter for Terminal {
             .interact()
             .map_err(interrupted)
     }
+
+    fn choose_many(&mut self, question: &str, options: &[&str]) -> Result<Vec<usize>> {
+        self.stop_spinner();
+        if !self.interactive {
+            return plain(self).choose_many(question, options);
+        }
+        // Positions come back in list order, not in the order ticked.
+        MultiSelect::with_theme(&self.theme)
+            .with_prompt(format!("{question} (Space to tick, Enter when done)"))
+            .items(options)
+            .interact()
+            .map_err(interrupted)
+    }
 }
 
 /// The terminal seen through the trait's plain-text methods, for when no
@@ -401,6 +457,31 @@ mod tests {
                 .shown()
                 .contains("Please type a number from 1 to 3.")
         );
+    }
+
+    #[test]
+    fn choose_many_takes_several_numbers_in_the_order_typed() {
+        let options = ["first", "second", "third"];
+        let mut prompter = Scripted::new(&["3, 1", "2 2,3", "", "ALL"]);
+        assert_eq!(prompter.choose_many("Which?", &options).unwrap(), [2, 0]);
+        // A number typed twice counts once.
+        assert_eq!(prompter.choose_many("Which?", &options).unwrap(), [1, 2]);
+        // Enter chooses nothing.
+        assert!(prompter.choose_many("Which?", &options).unwrap().is_empty());
+        assert_eq!(prompter.choose_many("Which?", &options).unwrap(), [0, 1, 2]);
+        assert!(prompter.shown().contains("  3. third"));
+    }
+
+    #[test]
+    fn choose_many_asks_again_when_one_of_the_numbers_is_wrong() {
+        let options = ["first", "second", "third"];
+        let mut prompter = Scripted::new(&["1, 4", "0", "1 two", "1-2", "2"]);
+        assert_eq!(prompter.choose_many("Which?", &options).unwrap(), [1]);
+        let shown = prompter.shown();
+        assert!(shown.contains("\"4\" is not a number from 1 to 3."));
+        assert!(shown.contains("\"0\" is not a number from 1 to 3."));
+        assert!(shown.contains("\"two\" is not a number from 1 to 3."));
+        assert!(shown.contains("\"1-2\" is not a number from 1 to 3."));
     }
 
     #[test]
