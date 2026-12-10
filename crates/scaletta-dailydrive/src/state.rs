@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::plan::Plan;
+use crate::rotation::RotationState;
 
 /// What Daily Drive remembers between runs.
 ///
@@ -23,6 +24,10 @@ pub struct State {
     pub updated_at: u64,
     /// When the songs were last chosen.
     pub music_chosen_at: u64,
+    /// What the podcast rotation chose and learned. Absent when it is off,
+    /// and in files written before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<RotationState>,
 }
 
 impl State {
@@ -33,6 +38,7 @@ impl State {
             tracks: plan.tracks(),
             updated_at: now,
             music_chosen_at: now,
+            rotation: plan.rotation.clone(),
         }
     }
 
@@ -44,6 +50,7 @@ impl State {
             tracks: plan.tracks(),
             updated_at: now,
             music_chosen_at: previous.music_chosen_at,
+            rotation: previous.rotation.clone(),
         }
     }
 }
@@ -124,12 +131,14 @@ pub(crate) mod tests {
                     uri: "e1".to_string(),
                     name: "Episode".to_string(),
                     show: "Show".to_string(),
-                    finished: false,
+                    ..Episode::default()
                 }),
                 Item::Track(track(1)),
                 Item::Track(track(2)),
             ],
             notes: vec![],
+            rotation: None,
+            rotation_report: vec![],
         }
     }
 
@@ -161,6 +170,20 @@ pub(crate) mod tests {
         assert_eq!(store.load().unwrap(), None);
         store.save(&state).unwrap();
         assert_eq!(store.load().unwrap(), Some(state));
+    }
+
+    #[test]
+    fn reads_a_file_written_before_the_rotation_existed() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = StateStore::new(folder.path().join("state.json"));
+        fs::write(
+            store.path(),
+            r#"{"episode_uris":["e1"],"tracks":[],"updated_at":1,"music_chosen_at":1}"#,
+        )
+        .unwrap();
+
+        let state = store.load().unwrap().unwrap();
+        assert_eq!(state.rotation, None);
     }
 
     #[test]

@@ -76,8 +76,17 @@ fn build_playlist(dry_run: bool, podcasts_only: bool) -> Result<()> {
     let market = config.spotify.market.as_deref();
     let store = StateStore::new(paths.file(STATE_FILE));
 
-    // A podcast refresh builds on what an earlier full run left behind.
-    let previous = if podcasts_only { store.load()? } else { None };
+    // A podcast refresh builds on what an earlier full run left behind, and
+    // the podcast rotation learns from it. A full run can do without it.
+    let saved = if podcasts_only {
+        store.load()?
+    } else {
+        store.load().unwrap_or_else(|error| {
+            println!("{}", ui::note(&format!("{error}; starting afresh.")));
+            None
+        })
+    };
+    let previous = if podcasts_only { saved.clone() } else { None };
     if podcasts_only && previous.is_none() {
         println!(
             "{}",
@@ -90,7 +99,15 @@ fn build_playlist(dry_run: bool, podcasts_only: bool) -> Result<()> {
     // kinds of run come out of this `match` as the same type.
     let outcome = match &previous {
         Some(previous) => refresh_podcasts(&mut client, &settings, market, previous),
-        None => plan(&mut client, &settings, market, &mut Rng::new()).map(Refresh::Changed),
+        None => plan(
+            &mut client,
+            &settings,
+            market,
+            &mut Rng::new(),
+            saved.as_ref(),
+            unix_now(),
+        )
+        .map(Refresh::Changed),
     };
     // Cleared before `?` can return, so an error is not printed beside it.
     waiting.finish_and_clear();
@@ -157,6 +174,12 @@ fn report(plan: &Plan) -> String {
             plan.track_count()
         ))
     ));
+    if !plan.rotation_report.is_empty() {
+        text.push_str(&format!("\n{}\n", ui::dim("Podcast rotation:")));
+        for line in &plan.rotation_report {
+            text.push_str(&format!("{}\n", ui::dim(format!("  {line}"))));
+        }
+    }
     for note in &plan.notes {
         text.push_str(&format!("{}\n", ui::note(note)));
     }
@@ -210,7 +233,7 @@ fn placeholder_episode(show: String) -> Episode {
         uri: format!("spotify:episode:{}", show.to_lowercase().replace(' ', "-")),
         name: "Latest episode".to_string(),
         show,
-        finished: false,
+        ..Episode::default()
     }
 }
 
@@ -284,6 +307,8 @@ mod tests {
                 }),
             ],
             notes: vec!["Found only 1 of the 19 songs asked for.".to_string()],
+            rotation: None,
+            rotation_report: vec!["News (regular, 90% heard): added.".to_string()],
         };
 
         assert_eq!(
@@ -292,6 +317,9 @@ mod tests {
              \x20 2. music    Song — Artist\n\
              \n\
              1 episodes and 1 songs.\n\
+             \n\
+             Podcast rotation:\n\
+             \x20 News (regular, 90% heard): added.\n\
              Note: Found only 1 of the 19 songs asked for.\n"
         );
     }

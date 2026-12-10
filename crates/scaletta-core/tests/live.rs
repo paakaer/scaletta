@@ -28,6 +28,12 @@ fn reads_a_show_and_its_newest_episodes() {
     let show = client.show(SHOW_ID, Some("US")).unwrap();
     assert_eq!(show.id, SHOW_ID);
     assert_eq!(show.name, "NPR News Now");
+    // The podcast rotation's discovery matches on these.
+    assert_eq!(show.publisher, "NPR");
+    assert!(
+        show.languages.iter().any(|tag| tag.starts_with("en")),
+        "{show:?}"
+    );
 
     let episodes = client.show_episodes(&show, 2, 0, Some("US")).unwrap();
     assert!(!episodes.is_empty());
@@ -36,6 +42,9 @@ fn reads_a_show_and_its_newest_episodes() {
         assert!(episode.uri.starts_with("spotify:episode:"), "{episode:?}");
         assert!(!episode.name.is_empty(), "{episode:?}");
         assert_eq!(episode.show, "NPR News Now");
+        // The podcast rotation needs both.
+        assert!(episode.duration_ms > 0, "{episode:?}");
+        assert!(episode.released_day.is_some(), "{episode:?}");
     }
 }
 

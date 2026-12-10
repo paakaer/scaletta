@@ -11,6 +11,7 @@ use crate::auth::{Authenticator, SCOPE_LIBRARY, SCOPE_PLAYBACK_POSITION, SCOPE_R
 use crate::error::{Error, Result};
 use crate::id::spotify_id;
 use crate::model::{Episode, Play, Playlist, Show, TimeRange, Track};
+use crate::time::parse_date_days;
 use crate::token::{AppToken, TokenStore, UserToken, unix_now};
 
 /// Spotify's Web API.
@@ -98,10 +99,7 @@ impl SpotifyClient {
     pub fn show(&mut self, show: &str, market: Option<&str>) -> Result<Show> {
         let id = spotify_id(show, "show")?;
         let found: ApiShow = self.get(&format!("/shows/{id}"), &market_query(market))?;
-        Ok(Show {
-            id: found.id,
-            name: found.name,
-        })
+        Ok(found.into())
     }
 
     /// Episodes of a podcast, newest first. `offset` skips that many of the
@@ -129,7 +127,16 @@ impl SpotifyClient {
                 uri: episode.uri,
                 name: episode.name,
                 show: show.name.clone(),
-                finished: episode.resume_point.is_some_and(|point| point.fully_played),
+                finished: episode
+                    .resume_point
+                    .as_ref()
+                    .is_some_and(|point| point.fully_played),
+                duration_ms: episode.duration_ms.unwrap_or(0),
+                released_day: episode.release_date.as_deref().and_then(parse_date_days),
+                resume_position_ms: episode
+                    .resume_point
+                    .and_then(|point| point.resume_position_ms)
+                    .unwrap_or(0),
             })
             .collect())
     }
@@ -166,10 +173,7 @@ impl SpotifyClient {
             .items
             .into_iter()
             .flatten()
-            .map(|show| Show {
-                id: show.id,
-                name: show.name,
-            })
+            .map(Show::from)
             .collect())
     }
 
@@ -199,10 +203,7 @@ impl SpotifyClient {
                     .into_iter()
                     .flatten()
                     .filter_map(|saved| saved.show)
-                    .map(|show| Show {
-                        id: show.id,
-                        name: show.name,
-                    }),
+                    .map(Show::from),
             );
             if last_page {
                 return Ok(shows);
@@ -547,6 +548,21 @@ struct Page<T> {
 struct ApiShow {
     id: String,
     name: String,
+    #[serde(default)]
+    publisher: Option<String>,
+    #[serde(default)]
+    languages: Vec<String>,
+}
+
+impl From<ApiShow> for Show {
+    fn from(show: ApiShow) -> Self {
+        Show {
+            id: show.id,
+            name: show.name,
+            publisher: show.publisher.unwrap_or_default(),
+            languages: show.languages,
+        }
+    }
 }
 
 /// One entry of the list of followed podcasts.
@@ -571,12 +587,19 @@ struct ApiEpisode {
     /// the playback position permission.
     #[serde(default)]
     resume_point: Option<ApiResumePoint>,
+    #[serde(default)]
+    duration_ms: Option<u64>,
+    /// `2026-12-08`, or only the month or year when that is all Spotify knows.
+    #[serde(default)]
+    release_date: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct ApiResumePoint {
     #[serde(default)]
     fully_played: bool,
+    #[serde(default)]
+    resume_position_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -768,7 +791,9 @@ mod tests {
             .match_query(Matcher::UrlEncoded("limit".into(), "2".into()))
             .with_body(
                 r#"{"items":[
-                    {"uri":"spotify:episode:a","name":"2pm headlines","release_date":"2026-12-08"},
+                    {"uri":"spotify:episode:a","name":"2pm headlines","release_date":"2026-12-08",
+                     "duration_ms":300000,
+                     "resume_point":{"fully_played":false,"resume_position_ms":120000}},
                     null
                 ],"next":null}"#,
             )
@@ -776,6 +801,7 @@ mod tests {
         let show = Show {
             id: SHOW_ID.to_string(),
             name: "NPR News Now".to_string(),
+            ..Show::default()
         };
 
         let episodes = fx.client.show_episodes(&show, 2, 0, None).unwrap();
@@ -788,6 +814,9 @@ mod tests {
                 name: "2pm headlines".to_string(),
                 show: "NPR News Now".to_string(),
                 finished: false,
+                duration_ms: 300_000,
+                released_day: Some(crate::time::days_from_civil(2026, 12, 8)),
+                resume_position_ms: 120_000,
             }]
         );
     }
@@ -1091,6 +1120,7 @@ mod tests {
         let show = Show {
             id: SHOW_ID.to_string(),
             name: "Talk".to_string(),
+            ..Show::default()
         };
 
         // Asking for more than a page holds is cut down to Spotify's maximum.

@@ -7,6 +7,9 @@
 //! 3. [`select_music`] chooses the songs,
 //! 4. and [`mix`] decides the order, giving a [`Plan`].
 //!
+//! With a `[dailydrive.rotation]` table, [`rotate`] also picks among the
+//! podcasts the user follows, learning from how much of each they hear.
+//!
 //! Between full runs, [`refresh_podcasts`] swaps in newer episodes and keeps
 //! the songs, using the [`State`] the last run left in a [`StateStore`].
 //!
@@ -18,17 +21,20 @@ mod error;
 mod mix;
 mod pattern;
 mod plan;
+mod rotation;
 mod select;
 mod source;
 mod state;
 
 pub use config::{
-    AlternateConfig, DailyDriveConfig, EpisodeMode, MusicConfig, PodcastConfig, SharesConfig,
+    AlternateConfig, DailyDriveConfig, EpisodeMode, MusicConfig, PodcastConfig, RotationConfig,
+    SharesConfig,
 };
 pub use error::{Error, Result};
 pub use mix::mix;
 pub use pattern::{MixPattern, PatternError, Slot};
 pub use plan::{Plan, Refresh, plan, refresh_podcasts};
+pub use rotation::{Rotation, RotationState, ShowMemory, Tier, rotate};
 pub use select::{Pools, apportion, select_music};
 pub use source::Source;
 pub use state::{State, StateStore};

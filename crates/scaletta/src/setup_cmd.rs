@@ -951,6 +951,7 @@ mod tests {
         Show {
             id: id.to_string(),
             name: name.to_string(),
+            ..Show::default()
         }
     }
 

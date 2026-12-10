@@ -185,6 +185,20 @@ pub fn parse_timestamp_ms(text: &str) -> Option<i64> {
     Some(days * DAY_MS + ((hour * 60 + minute) * 60 + second) * 1000 + millis)
 }
 
+/// Reads a release date the way Spotify writes it: `2026-12-08`, or only
+/// `2026-12` or `2026` when it knows no more. Returns days since 1970, taking
+/// the first day of the month or year when the day is not given.
+pub fn parse_date_days(text: &str) -> Option<i64> {
+    let mut parts = text.split('-');
+    let year: i64 = number(parts.next()?, 4)?;
+    let month: u32 = parts.next().map_or(Some(1), |part| number(part, 2))?;
+    let day: u32 = parts.next().map_or(Some(1), |part| number(part, 2))?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    Some(days_from_civil(year, month, day))
+}
+
 /// Parses `text` as a number written with exactly `width` digits.
 fn number<T: std::str::FromStr>(text: &str, width: usize) -> Option<T> {
     if text.len() == width && text.bytes().all(|b| b.is_ascii_digit()) {
@@ -197,6 +211,22 @@ fn number<T: std::str::FromStr>(text: &str, width: usize) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_release_dates_of_any_precision() {
+        assert_eq!(parse_date_days("1970-01-02"), Some(1));
+        assert_eq!(
+            parse_date_days("2026-12-08"),
+            Some(days_from_civil(2026, 12, 8))
+        );
+        assert_eq!(
+            parse_date_days("2026-12"),
+            Some(days_from_civil(2026, 12, 1))
+        );
+        assert_eq!(parse_date_days("2026"), Some(days_from_civil(2026, 1, 1)));
+        assert_eq!(parse_date_days("2026-13-01"), None);
+        assert_eq!(parse_date_days("yesterday"), None);
+    }
 
     #[test]
     fn counts_days_from_1970() {

@@ -303,6 +303,7 @@ one episode per show, in the pattern `PMMMM`.
 | `music.playlists` | Playlists to take songs from. | none |
 | `music.genres` | Genres to discover music from. | none |
 | `music.shares` | How the songs are divided among those three sources. | equal |
+| `rotation` | Choose among the podcasts you follow; see [Let the podcasts you follow take turns](#let-the-podcasts-you-follow-take-turns). | off |
 
 To find a show's link without leaving the terminal:
 
@@ -339,6 +340,49 @@ The last two modes depend on Spotify telling scaletta what you have finished, wh
 needs a login. Without one, the run stops and says so rather than guess. When every
 episode that was checked is finished, `oldest_unplayed` falls back to the newest; when
 a show and all its alternates are finished, that show is left out of this run.
+
+#### Let the podcasts you follow take turns
+
+If you follow more podcasts than one drive can hold, add a `[dailydrive.rotation]`
+table and scaletta chooses among them for you, by how you actually listen:
+
+```toml
+[dailydrive.rotation]
+minutes = 60               # podcast time per drive
+long_episode_minutes = 40  # longer episodes only from shows you listen to regularly
+topics = ["economia"]      # where to look for new podcasts (optional)
+```
+
+Every run looks at the ten newest episodes of each show you follow and how much of
+them you heard. Spotify does not say *when* you listened, only how far you got, so:
+
+| You hear… | The show is a… | It comes up… |
+|---|---|---|
+| most of its episodes | regular | whenever it has an episode you have not heard |
+| some of them | occasional | every few days, taking turns with the others |
+| none of them | dormant | once every three weeks, in case you changed your mind |
+
+The standing of a show moves gradually, and the drive itself counts: an episode it
+offered that you left alone twice in a row moves its show down a step. A day you do
+not listen at all does not count against anything.
+
+Only fresh episodes are offered: a daily show's for two days, a weekly show's for
+two weeks. Regulars go in first, then the occasionals that have waited longest,
+then one dormant show, until `minutes` is used up.
+
+**New podcasts.** Spotify has no way to ask for similar podcasts, so scaletta makes
+an educated guess: other shows by the makers of your regulars, then shows on your
+`topics`, in a language your regulars use. It tries `discover_per_week` of them a
+week (2 by default; `0` turns it off). One you listen to stays in the rotation; one
+you skip twice is not tried again.
+
+`scaletta dailydrive run --dry-run` lists every show with how it stands and why it
+is in or out today. A `--podcasts-only` refresh keeps the shows the morning run
+chose and does not change its mind halfway through the day.
+
+The rotation needs a login, since that is the only way Spotify tells what you have
+heard. Shows listed under `[[dailydrive.podcasts]]` are left to those settings, and
+`exclude` keeps a followed show out.
 
 #### Where the songs come from
 
@@ -700,7 +744,7 @@ Set the environment variable `SCALETTA_DIR` to use a different one.
 |---|---|---|
 | `config.toml` | Your settings, including the app's secret. | You |
 | `token.json` | The Spotify login. Readable only by you. | `scaletta auth login` |
-| `dailydrive-state.json` | What the last Daily Drive run put in the playlist. | `scaletta dailydrive run` |
+| `dailydrive-state.json` | What the last Daily Drive run put in the playlist, and what the podcast rotation has learned about each show. Deleting it makes the rotation start learning afresh. | `scaletta dailydrive run` |
 | `history.db` | Every play recorded so far. Readable only by you. | `scaletta history sync` |
 | `capsules.json` | Which playlist holds which month's time capsule. | `scaletta capsule run` |
 | `last-alert.json` | The last alert sent, so it is not repeated at once. | `--notify` |
