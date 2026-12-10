@@ -125,6 +125,8 @@ jobs:
             exit 1
           fi
 
+      # `scaletta update` looks for these exact file names, the .tar.gz and
+      # its .sha256 (see crates/scaletta-update). Rename them in both places.
       - name: Package
         env:
           NAME: scaletta-${{ matrix.name }}

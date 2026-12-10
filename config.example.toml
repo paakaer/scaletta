@@ -150,3 +150,12 @@ show = "https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1"
 # {month} is replaced by the month, written like 2026-11.
 # name = "Top tracks {month}"
 # public = false
+
+# ---------------------------------------------------------------------------
+# Updates. In a terminal, scaletta looks for a new version once a day and
+# says when there is one; `scaletta update` installs it. Scheduled runs never
+# look. Set check = false to stop looking.
+# ---------------------------------------------------------------------------
+
+# [update]
+# check = true

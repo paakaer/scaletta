@@ -100,11 +100,34 @@ does the same as `scaletta <arguments>`.
 
 ### Update
 
+```bash
+scaletta update
+```
+
+It looks for the newest release on GitHub, shows what changed and asks before
+installing. The download is checked against its published checksum, and the new
+program has to start and report the right version before it replaces the old one, so
+a failed or broken download leaves your scaletta as it was. If scaletta is in
+`/usr/local/bin`, run it as `sudo scaletta update`.
+
+`scaletta update --check` only says whether there is a newer version.
+`scaletta update --yes` installs without asking, for when nobody is at the keyboard.
+
+When you use scaletta in a terminal, it looks for a new version once a day and says
+so after the command's own output. Scheduled runs never see this line. To turn it
+off, put this in `config.toml`:
+
+```toml
+[update]
+check = false
+```
+
 Your settings, login and history are kept apart from the program, in
 [scaletta's folder](#where-things-are-kept), so an update leaves them alone.
 
-If you downloaded a release, run the `curl` and `sudo install` lines above again. If
-you built it yourself, fetch the new code and install again:
+Version 0.2.0 has no `update` command yet; to get past it, run the `curl` and
+`sudo install` lines above once more. If you built scaletta yourself, `scaletta update`
+tells you to update it the same way instead:
 
 ```bash
 cd scaletta && git pull && cargo install --locked --path crates/scaletta
@@ -632,6 +655,8 @@ Every command explains itself with `--help`.
 | `scaletta history stats` | Shows totals, top tracks and top artists for a period. | No |
 | `scaletta history recent` | Lists the latest plays on record. | No |
 | `scaletta notify test` | Sends a test message to your alert channels. | No |
+| `scaletta update` | Installs the newest release of scaletta; see [Update](#update). | No |
+| `scaletta update --check` | Says whether a newer version is out. | No |
 
 ### Options for every command
 
@@ -679,6 +704,7 @@ Set the environment variable `SCALETTA_DIR` to use a different one.
 | `history.db` | Every play recorded so far. Readable only by you. | `scaletta history sync` |
 | `capsules.json` | Which playlist holds which month's time capsule. | `scaletta capsule run` |
 | `last-alert.json` | The last alert sent, so it is not repeated at once. | `--notify` |
+| `update-check.json` | When scaletta last looked for a new version, and what it found. | Any command run in a terminal |
 
 Treat the first two like passwords.
 
@@ -696,6 +722,8 @@ Treat the first two like passwords.
 | `could not send the notification through ...` | Check the topic address or the bot token and chat ID, then run `scaletta notify test`. |
 | `Spotify answered 403: User not registered in the Developer Dashboard` | On the app's settings page, add your Spotify account under User Management. |
 | The browser shows `INVALID_CLIENT: Invalid redirect URI` | The redirect URI in the dashboard and in `config.toml` must be identical. |
+| `no permission to replace ...` | scaletta is in a folder only the administrator may change. Run `sudo scaletta update`. |
+| `the download does not match its checksum` | The download was damaged on the way. Nothing was installed; try again later. |
 | After logging in on a server, the browser cannot reach `127.0.0.1` | The SSH connection was made without `-L 8888:127.0.0.1:8888`. See [step 3](#3-log-in). |
 
 ## Roadmap

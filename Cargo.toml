@@ -17,6 +17,7 @@ scaletta-core = { path = "crates/scaletta-core" }
 scaletta-dailydrive = { path = "crates/scaletta-dailydrive" }
 scaletta-history = { path = "crates/scaletta-history" }
 scaletta-playlists = { path = "crates/scaletta-playlists" }
+scaletta-update = { path = "crates/scaletta-update" }
 
 anyhow = "1"
 base64 = "0.23"
@@ -27,6 +28,8 @@ console = "0.16"
 dialoguer = { version = "0.12", default-features = false, features = ["password"] }
 dirs = "7"
 fastrand = "2"
+# Unpacking the .tar.gz files that `scaletta update` downloads.
+flate2 = "1.1"
 getrandom = "0.4"
 # Spinners while scaletta waits for Spotify.
 indicatif = "0.18"
@@ -35,6 +38,9 @@ mockito = "1.7"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Checking the SHA-256 checksum of a downloaded release.
+sha2 = "0.11"
+tar = "0.4"
 tempfile = "3"
 thiserror = "2"
 toml = "1"

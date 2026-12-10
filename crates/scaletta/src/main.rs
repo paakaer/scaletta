@@ -15,6 +15,7 @@ mod session;
 mod setup_cmd;
 mod spotify_cmd;
 mod ui;
+mod update_cmd;
 
 use std::process::ExitCode;
 
@@ -66,26 +67,43 @@ enum Command {
     /// Look things up on Spotify. Handy for checking IDs and the login.
     #[command(subcommand)]
     Spotify(spotify_cmd::SpotifyCommand),
+
+    /// Install the newest release of scaletta, or check whether there is one.
+    Update(update_cmd::UpdateArgs),
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let Err(error) = run(cli.command) else {
-        return ExitCode::SUCCESS;
+    // `scaletta update` says everything about new versions itself.
+    let notice = !matches!(cli.command, Command::Update(_));
+    let code = match run(cli.command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            report(&error, cli.notify);
+            ExitCode::FAILURE
+        }
     };
+    // Last, so it never pushes the command's own output out of sight.
+    if notice {
+        update_cmd::notice();
+    }
+    code
+}
 
+/// Prints a failed command's error, and sends an alert about it when the
+/// command was started with `--notify`.
+fn report(error: &anyhow::Error, notify: bool) {
     // `{:#}` prints the error followed by what caused it, on one line. An
     // expected failure such as "not logged in" should read as a sentence,
     // not as a crash with a stack trace.
     eprintln!("{}", ui::error(&format!("{error:#}")));
-    if cli.notify {
+    if notify {
         // Skip the program's own name, which is the first argument.
         let command_line = notify_cmd::command_line(std::env::args().skip(1));
-        if let Err(problem) = notify_cmd::alert(&command_line, &error) {
+        if let Err(problem) = notify_cmd::alert(&command_line, error) {
             eprintln!("And the notification about it could not be sent: {problem:#}");
         }
     }
-    ExitCode::FAILURE
 }
 
 fn run(command: Command) -> Result<()> {
@@ -98,6 +116,7 @@ fn run(command: Command) -> Result<()> {
         Command::Rediscover(command) => rediscover_cmd::run(command),
         Command::Setup => setup_cmd::run(),
         Command::Spotify(command) => spotify_cmd::run(command),
+        Command::Update(args) => update_cmd::run(args),
     }
 }
 
@@ -147,6 +166,10 @@ mod tests {
             Command::Capsule(_)
         ));
         assert!(matches!(parse(&["setup"]).unwrap().command, Command::Setup));
+        assert!(matches!(
+            parse(&["update", "--check"]).unwrap().command,
+            Command::Update(_)
+        ));
     }
 
     #[test]

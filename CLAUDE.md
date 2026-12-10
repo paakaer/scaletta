@@ -26,6 +26,13 @@ crate and its own subcommand.
   tracks to a playlist of its own and records which playlist belongs to which month.
   Like Daily Drive, the crate only decides; the binary fetches and writes.
 
+- `crates/scaletta-update`: `scaletta update`. Asks GitHub's API for the newest
+  release, checks the download against its `.sha256`, makes sure the new program
+  reports the expected version, and renames it over the running one. It depends on the
+  asset names `release.yml` gives (`scaletta-linux-<arch>.tar.gz`): change both
+  together. It also holds the rules for the once-a-day "new version" line, which the
+  binary shows only on a terminal.
+
 `scaletta setup` (`setup_cmd.rs`) is a conversation that ends in a `config.toml`. It
 talks to a `Prompter` for the questions and a `Backend` for Spotify and the alert
 services, so its tests script both sides. A setting that setup should ask about needs
