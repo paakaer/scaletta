@@ -781,13 +781,26 @@ branches, for example `spotify-client`.
 
 ### Making a release
 
-Set `version` in the root `Cargo.toml`, run `cargo build` so that `Cargo.lock` follows,
-and merge that. Nothing else is needed.
+Releases make themselves. When a pull request that changes the program is merged into
+`master`, the **Release** workflow raises `version` in `Cargo.toml` (and `Cargo.lock`),
+commits that to `master` as "Release 0.3.1", builds the Linux programs and publishes
+them on the releases page under the version with a `v` in front, for example `v0.3.1`.
 
-When the change reaches `master`, the **Release** workflow sees a version that has no
-release yet. It builds the Linux programs and publishes them on the releases page under
-the version with a `v` in front, for example `v0.2.0`. A merge that leaves the version
-alone publishes nothing.
+A label on the pull request says how far the version goes up:
+
+| Label | Example | Use it for |
+| --- | --- | --- |
+| `release: major` | 1.4.2 → 2.0.0 | Changes that break how scaletta is used |
+| `release: minor` | 1.4.2 → 1.5.0 | New features |
+| no label | 1.4.2 → 1.4.3 | Fixes and small changes |
+| `release: none` | no release | Changes not worth a release on their own |
+
+When several pull requests are merged before a release, the highest label wins. Pull
+requests that only change documentation or the workflows never make a release.
+
+To choose the version yourself, set `version` in the root `Cargo.toml`, run
+`cargo build` so that `Cargo.lock` follows, and merge that. A version that has no
+release yet is released as it is.
 
 If a release fails part-way, open **Actions** on GitHub, choose **Release** and press
 **Run workflow** on `master`. It makes the same check again.

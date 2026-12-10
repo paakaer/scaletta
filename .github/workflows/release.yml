@@ -1,11 +1,21 @@
 # Builds the `scaletta` program for download and publishes it as a GitHub
 # release.
 #
-# Releases make themselves. To release, raise `version` in Cargo.toml and
-# merge that. When the change reaches master, this workflow sees a version
-# that has no release yet, builds that commit and publishes it as v<version>,
-# for example v0.2.0. A change to Cargo.toml that leaves the version alone
-# publishes nothing.
+# Releases make themselves, version number included. When a pull request
+# that changes the program is merged into master, this workflow raises the
+# version in Cargo.toml (and Cargo.lock), commits that to master as
+# "Release <version>", builds that commit and publishes it as v<version>.
+#
+# How far the version goes up is set by a label on the pull request:
+#   release: major   1.4.2 -> 2.0.0
+#   release: minor   1.4.2 -> 1.5.0
+#   (no label)       1.4.2 -> 1.4.3
+#   release: none    no release for this pull request
+# Pull requests that only change documentation or the workflows make no
+# release. The rules are in .github/scripts/release-plan.sh.
+#
+# A version raised by hand in a pull request is released as it is, without
+# a further bump.
 #
 # "Run workflow" in the Actions tab makes the same check by hand. Use it on
 # master to try again after a release that failed. On any other branch it
@@ -20,20 +30,26 @@ name: Release
 on:
   push:
     branches: [master]
-    paths:
-      - Cargo.toml
+    # Keep in step with `not_program` in .github/scripts/release-plan.sh.
+    paths-ignore:
+      - "**.md"
+      - LICENSE
+      - .gitignore
+      - config.example.toml
+      - ".github/**"
   workflow_dispatch:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .github/scripts/release-*.sh
       - Cargo.lock
 
 permissions:
   contents: read
 
 # One run at a time per branch, and a run that has started is never stopped
-# half-way through publishing. A second run on master waits for the first, and
-# then finds the version already released.
+# half-way through publishing. A second run on master waits for the first,
+# then finds the new release and only looks at what came after it.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -42,56 +58,73 @@ jobs:
   plan:
     name: Decide what to do
     runs-on: ubuntu-24.04
+    # Reading the labels of the merged pull requests.
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       version: ${{ steps.decide.outputs.version }}
       build: ${{ steps.decide.outputs.build }}
+      bump: ${{ steps.decide.outputs.bump }}
       publish: ${{ steps.decide.outputs.publish }}
+      sha: ${{ steps.decide.outputs.sha }}
     steps:
+      # All history and tags, to compare with the last release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Read the version and look for its release
         id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # The one line `version = "1.2.3"` in the root Cargo.toml. Anything
-          # else (no such line, two of them, another format) stops the run
-          # here instead of releasing under a wrong name.
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Cargo.toml has no single line like: version = \"1.2.3\""
-            exit 1
-          fi
-          tag="v$version"
+          .github/scripts/release-plan.sh
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-          # Prints one line when the tag exists and nothing when it does not.
-          # When GitHub cannot be asked, the command fails and so does the run.
-          existing=$(git ls-remote --tags origin "refs/tags/$tag")
+  bump:
+    name: Raise the version
+    needs: plan
+    if: needs.plan.outputs.bump == 'true'
+    runs-on: ubuntu-24.04
+    # Pushes the "Release" commit to master.
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
 
-          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
-            build=true
-            publish=false
-            message="Not on master: building $tag as a test, publishing nothing."
-          elif [ -n "$existing" ]; then
-            build=false
-            publish=false
-            message="$tag is already released: nothing to do."
-          else
-            build=true
-            publish=true
-            message="$tag has no release yet: building and publishing it."
-          fi
+      - name: Set the version in Cargo.toml and Cargo.lock
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: .github/scripts/release-bump.sh "$VERSION"
 
-          # Shown on the run's page, so it is clear why a run released nothing.
-          echo "$message" | tee -a "$GITHUB_STEP_SUMMARY"
-          {
-            echo "version=$version"
-            echo "build=$build"
-            echo "publish=$publish"
-          } >> "$GITHUB_OUTPUT"
+      # A push made with the workflow's own token starts no other workflow,
+      # so this commit does not start this one again. If master moved on
+      # since the run started, the push is refused and the run stops; the
+      # run for the newer merge, which waits behind this one, releases it.
+      - name: Commit to master
+        id: commit
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "Release $VERSION"
+          git push origin HEAD:refs/heads/master
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.name }}
-    needs: plan
-    if: needs.plan.outputs.build == 'true'
+    needs: [plan, bump]
+    # `always()` because a skipped bump would otherwise skip this job too.
+    # It builds after a bump that worked, or when there was none to do.
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.build == 'true'
+      && (needs.bump.result == 'success' || needs.bump.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
@@ -104,7 +137,11 @@ jobs:
             runner: ubuntu-22.04
     runs-on: ${{ matrix.runner }}
     steps:
+      # The "Release" commit when the version was raised, otherwise the
+      # commit the plan looked at.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.bump.outputs.sha || needs.plan.outputs.sha }}
 
       - name: Use the current stable Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
@@ -145,10 +182,10 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [plan, build]
-    if: needs.plan.outputs.publish == 'true'
+    needs: [plan, bump, build]
+    if: always() && needs.plan.outputs.publish == 'true' && needs.build.result == 'success'
     runs-on: ubuntu-24.04
-    # Only this job may write, and only to create the release.
+    # Creates the release and its tag.
     permissions:
       contents: write
     steps:
@@ -163,9 +200,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: v${{ needs.plan.outputs.version }}
+          SHA: ${{ needs.bump.outputs.sha || needs.plan.outputs.sha }}
         run: |
           ls -l dist
           gh release create "$VERSION" dist/* \
-            --target "$GITHUB_SHA" \
+            --target "$SHA" \
             --title "scaletta $VERSION" \
             --generate-notes
