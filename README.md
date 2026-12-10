@@ -61,8 +61,10 @@ programs for Linux. Pick the file for your machine:
 | ARM, 64-bit (many cloud servers, Raspberry Pi 4 and newer) | `scaletta-linux-arm64.tar.gz` |
 | Intel or AMD, 64-bit | `scaletta-linux-x86_64.tar.gz` |
 
-They are built on Ubuntu 22.04 and run on that or anything newer. To install the
-latest one on an ARM server:
+They are built on Ubuntu 22.04 and run on that or anything newer. There are no
+downloads for macOS or Windows yet; there, [build it yourself](#or-build-it-yourself).
+
+To install the latest one on an ARM server:
 
 ```bash
 curl -L https://github.com/paakaer/scaletta/releases/latest/download/scaletta-linux-arm64.tar.gz | tar -xz
@@ -95,6 +97,34 @@ This puts `scaletta` in `~/.cargo/bin`. After updating the code, run the
 
 Inside a checkout you can also run it without installing: `cargo run -- <arguments>`
 does the same as `scaletta <arguments>`.
+
+### Update
+
+Your settings, login and history are kept apart from the program, in
+[scaletta's folder](#where-things-are-kept), so an update leaves them alone.
+
+If you downloaded a release, run the `curl` and `sudo install` lines above again. If
+you built it yourself, fetch the new code and install again:
+
+```bash
+cd scaletta && git pull && cargo install --locked --path crates/scaletta
+```
+
+`scaletta --version` shows which version you have. The
+[releases page](https://github.com/paakaer/scaletta/releases) says what changed.
+
+### Uninstall
+
+1. Remove the lines for scaletta from your schedule (`crontab -e`), if you added any.
+2. Remove the program: `sudo rm /usr/local/bin/scaletta` for a downloaded release, or
+   `cargo uninstall scaletta` if you built it.
+3. Remove [scaletta's folder](#where-things-are-kept), which holds your settings, the
+   login and the listening history. Copy `history.db` first if you want to keep it.
+4. Optionally, on your Spotify account page under
+   [Manage apps](https://www.spotify.com/account/apps/), remove the app's access, and
+   delete the app on the [developer dashboard](https://developer.spotify.com/dashboard).
+
+The playlists scaletta filled stay in Spotify as they are.
 
 ## Quick start
 
@@ -582,7 +612,18 @@ Every command explains itself with `--help`.
 | `scaletta history recent` | Lists the latest plays on record. | No |
 | `scaletta notify test` | Sends a test message to your alert channels. | No |
 
-Any command also takes `--notify`, which sends an alert if it fails.
+### Options for every command
+
+| Option | What it does |
+|---|---|
+| `--help` | Explains a command and its options, for example `scaletta dailydrive run --help`. |
+| `--notify` | Sends an alert if the command fails; see [Alerts](#alerts). It can go before or after the command. |
+| `--version` | Prints the version of scaletta. Only on `scaletta` itself. |
+
+| Environment variable | What it does |
+|---|---|
+| `SCALETTA_DIR` | The folder for settings, login and history, instead of the [usual one](#where-things-are-kept). |
+| `SCALETTA_CLIENT_ID`, `SCALETTA_CLIENT_SECRET` | The Spotify app's credentials, instead of those in `config.toml`. |
 
 ## Where things are kept
 
