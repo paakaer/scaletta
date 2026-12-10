@@ -155,6 +155,8 @@ How to answer:
 
 - **Choices** are a menu: move with the arrow keys and press Enter.
 - **Yes or no** takes a single key, `y` or `n`.
+- **Podcasts you follow** are a checklist: tick the ones you want with Space, then
+  press Enter.
 - **Suggested answers**, such as the number of songs or the pattern, are already
   filled in. Press Enter to accept one, or edit it first.
 - **Secrets** are not shown while you type them.
