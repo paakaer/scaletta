@@ -1,21 +1,28 @@
 # Builds the `scaletta` program for download and publishes it as a GitHub
 # release.
 #
-# To make a release: Actions tab, "Release", "Run workflow", and type the
-# version, for example v0.1.0. It has to match `version` in Cargo.toml.
+# Releases make themselves. To release, raise `version` in Cargo.toml and
+# merge that. When the change reaches master, this workflow sees a version
+# that has no release yet, builds that commit and publishes it as v<version>,
+# for example v0.2.0. A change to Cargo.toml that leaves the version alone
+# publishes nothing.
+#
+# "Run workflow" in the Actions tab makes the same check by hand. Use it on
+# master to try again after a release that failed. On any other branch it
+# only builds.
 #
 # The build job also runs on pull requests that change this file or the
 # dependencies (Cargo.lock), so a build that breaks on one of the release
-# machines is found before anyone tries to release.
+# machines is found before anyone tries to release. A pull request never
+# publishes.
 name: Release
 
 on:
+  push:
+    branches: [master]
+    paths:
+      - Cargo.toml
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version to release, for example v0.1.0"
-        required: true
-        type: string
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -24,9 +31,67 @@ on:
 permissions:
   contents: read
 
+# One run at a time per branch, and a run that has started is never stopped
+# half-way through publishing. A second run on master waits for the first, and
+# then finds the version already released.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  plan:
+    name: Decide what to do
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+      build: ${{ steps.decide.outputs.build }}
+      publish: ${{ steps.decide.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the version and look for its release
+        id: decide
+        run: |
+          # The one line `version = "1.2.3"` in the root Cargo.toml. Anything
+          # else (no such line, two of them, another format) stops the run
+          # here instead of releasing under a wrong name.
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Cargo.toml has no single line like: version = \"1.2.3\""
+            exit 1
+          fi
+          tag="v$version"
+
+          # Prints one line when the tag exists and nothing when it does not.
+          # When GitHub cannot be asked, the command fails and so does the run.
+          existing=$(git ls-remote --tags origin "refs/tags/$tag")
+
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            build=true
+            publish=false
+            message="Not on master: building $tag as a test, publishing nothing."
+          elif [ -n "$existing" ]; then
+            build=false
+            publish=false
+            message="$tag is already released: nothing to do."
+          else
+            build=true
+            publish=true
+            message="$tag has no release yet: building and publishing it."
+          fi
+
+          # Shown on the run's page, so it is clear why a run released nothing.
+          echo "$message" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "version=$version"
+            echo "build=$build"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -47,8 +112,18 @@ jobs:
       - name: Build
         run: cargo build --release --locked --package scaletta
 
-      - name: Check that it starts
-        run: target/release/scaletta --version
+      # The release is named after the version read from Cargo.toml, so the
+      # program has to report that same version.
+      - name: Check that it starts and reports the version
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          reported=$(target/release/scaletta --version)
+          echo "$reported"
+          if [ "$reported" != "scaletta $VERSION" ]; then
+            echo "::error::Expected 'scaletta $VERSION'"
+            exit 1
+          fi
 
       - name: Package
         env:
@@ -68,27 +143,14 @@ jobs:
 
   publish:
     name: Publish the release
-    if: github.event_name == 'workflow_dispatch'
-    needs: build
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     # Only this job may write, and only to create the release.
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Check the version
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::'$VERSION' does not look like v1.2.3"
-            exit 1
-          fi
-          if ! grep -qx "version = \"${VERSION#v}\"" Cargo.toml; then
-            echo "::error::$VERSION does not match the version in Cargo.toml"
-            exit 1
-          fi
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -98,7 +160,7 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          VERSION: v${{ needs.plan.outputs.version }}
         run: |
           ls -l dist
           gh release create "$VERSION" dist/* \
