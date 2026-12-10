@@ -58,8 +58,11 @@ All four must pass before committing. GitHub runs the last three on every pull r
 Actions minutes, CI does not run again on `master` after a merge.
 
 `.github/workflows/release.yml` builds the downloadable programs and publishes them.
-It publishes by itself when a change to the root `Cargo.toml` reaches `master` with a
-`version` that has no release yet, so merging a version change is a release. Its build
+It runs when a change to the program reaches `master`. If the `version` in the root
+`Cargo.toml` has no release yet, it releases that. Otherwise it raises the version
+(patch by default, or by the `release: minor`, `release: major` or `release: none` label on
+the merged pull requests), commits "Release <version>" to `master` itself and releases
+that. The rules are in `.github/scripts/release-plan.sh`, which can be run locally. Its build
 job also runs on pull requests that change the workflow file or `Cargo.lock`, because a new
 dependency is what usually breaks a build on one of the release machines. In both
 workflows, actions are pinned to a commit ID with the version in a comment; keep it
