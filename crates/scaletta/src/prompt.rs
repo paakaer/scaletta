@@ -14,7 +14,7 @@
 use std::io::{self, BufRead, IsTerminal, Write};
 
 use anyhow::{Result, bail};
-use console::Term;
+use console::{Term, measure_text_width, truncate_str};
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, Input, MultiSelect, Password, Select};
 use indicatif::ProgressBar;
@@ -208,6 +208,56 @@ impl Terminal {
         }
     }
 
+    /// The width of the terminal `dialoguer` draws on, in columns.
+    fn columns(&self) -> usize {
+        usize::from(Term::stderr().size().1)
+    }
+
+    /// Returns what to give `dialoguer` as the question. A question that
+    /// would wrap is printed as a line of its own first, and `dialoguer`
+    /// gets `short` instead (see [`fits_on_one_line`]). `hint` is added
+    /// after either, as in "Which ones? (Space to tick)".
+    fn one_line(&mut self, question: &str, hint: &str, short: &str) -> String {
+        let with_hint = |text: &str| {
+            if hint.is_empty() {
+                text.to_string()
+            } else {
+                format!("{text} {hint}")
+            }
+        };
+        let columns = self.columns();
+        let full = with_hint(question);
+        if fits_on_one_line(&full, columns) {
+            return full;
+        }
+        println!("{question}");
+        let short = with_hint(short);
+        if fits_on_one_line(&short, columns) {
+            short
+        } else {
+            // A very narrow terminal: the hint goes, then the label is cut.
+            let room = columns.saturating_sub(PROMPT_ROOM).max(5);
+            truncate_str(&short, room, "…").into_owned()
+        }
+    }
+
+    /// How many lines a menu may take, its question included. `dialoguer`
+    /// would fill the whole screen, which scrolls away the lines just above
+    /// the menu, such as the question printed by `one_line`. This leaves
+    /// room for a heading and two lines of explanation.
+    fn menu_height(&self) -> usize {
+        usize::from(Term::stderr().size().0).saturating_sub(4)
+    }
+
+    /// The options of a menu, each cut to fit on one line.
+    fn fit_options(&self, options: &[&str]) -> Vec<String> {
+        let columns = self.columns();
+        options
+            .iter()
+            .map(|option| fit_option(option, columns))
+            .collect()
+    }
+
     /// Reads a line the plain way.
     fn read_line(&mut self, question: &str) -> Result<String> {
         print!("{question}: ");
@@ -225,6 +275,41 @@ impl Terminal {
         }
         Ok(line.trim().to_string())
     }
+}
+
+/// Columns that `dialoguer` adds to a question on the same line: the `? `
+/// in front, the `›` after it, and a hint such as `[y/N]` or
+/// `[Page 12/12]`. Generous on purpose: a line too many is harmless, a column
+/// too few brings back the bug described at [`fits_on_one_line`].
+const PROMPT_ROOM: usize = 16;
+
+/// Columns in front of each option of a menu: the arrow that marks the
+/// current one and the tick box.
+const ITEM_ROOM: usize = 6;
+
+/// Whether a question can be drawn by `dialoguer` without wrapping.
+///
+/// `dialoguer` redraws a menu after every key press. To do so it moves the
+/// cursor up by the number of lines it drew and clears them, and it counts a
+/// question as one line however long it is. A question wider than the
+/// terminal wraps onto a second line that is never cleared, so every key
+/// press leaves one more copy of the question on screen. The same goes for
+/// an option of a menu that is wider than the terminal.
+///
+/// `columns` of 0 means the width is not known (not a terminal), where
+/// nothing wraps.
+fn fits_on_one_line(question: &str, columns: usize) -> bool {
+    columns == 0 || measure_text_width(question) + PROMPT_ROOM <= columns
+}
+
+/// Cuts an option of a menu to the width of the terminal, ending it with
+/// `…` when something was cut. See [`fits_on_one_line`] for why.
+fn fit_option(option: &str, columns: usize) -> String {
+    if columns == 0 {
+        return option.to_string();
+    }
+    let room = columns.saturating_sub(ITEM_ROOM).max(10);
+    truncate_str(option, room, "…").into_owned()
 }
 
 /// Turns a `dialoguer` failure into ours. Ctrl-C in a menu can leave the
@@ -266,8 +351,9 @@ impl Prompter for Terminal {
         if !self.interactive {
             return self.read_line(question);
         }
+        let prompt = self.one_line(question, "", "Answer");
         let answer: String = Input::with_theme(&self.theme)
-            .with_prompt(question)
+            .with_prompt(prompt)
             .allow_empty(true)
             .interact_text()
             .map_err(interrupted)?;
@@ -279,8 +365,9 @@ impl Prompter for Terminal {
         if !self.interactive {
             return self.read_line(question);
         }
+        let prompt = self.one_line(question, "(hidden as you type)", "Answer");
         let secret = Password::with_theme(&self.theme)
-            .with_prompt(format!("{question} (hidden as you type)"))
+            .with_prompt(prompt)
             .allow_empty_password(true)
             .interact()
             .map_err(interrupted)?;
@@ -297,8 +384,16 @@ impl Prompter for Terminal {
                 answer
             });
         }
+        // The suggestion is shown after the question, so it counts too.
+        let prompt = self.one_line(question, "", "Answer");
+        let prompt = if fits_on_one_line(&format!("{prompt} ({suggestion})"), self.columns()) {
+            prompt
+        } else {
+            println!("Suggested: {suggestion}");
+            "Answer".to_string()
+        };
         let answer: String = Input::with_theme(&self.theme)
-            .with_prompt(question)
+            .with_prompt(prompt)
             .default(suggestion.to_string())
             .interact_text()
             .map_err(interrupted)?;
@@ -310,8 +405,9 @@ impl Prompter for Terminal {
         if !self.interactive {
             return plain(self).confirm(question, default);
         }
+        let prompt = self.one_line(question, "", "Yes or no");
         Confirm::with_theme(&self.theme)
-            .with_prompt(question)
+            .with_prompt(prompt)
             .default(default)
             .interact()
             .map_err(interrupted)
@@ -322,9 +418,12 @@ impl Prompter for Terminal {
         if !self.interactive {
             return plain(self).choose(question, options, default);
         }
+        let prompt = self.one_line(question, "", "Your choice");
+        let options = self.fit_options(options);
         Select::with_theme(&self.theme)
-            .with_prompt(question)
-            .items(options)
+            .with_prompt(prompt)
+            .items(&options)
+            .max_length(self.menu_height())
             .default(default)
             .interact()
             .map_err(interrupted)
@@ -336,9 +435,12 @@ impl Prompter for Terminal {
             return plain(self).choose_many(question, options);
         }
         // Positions come back in list order, not in the order ticked.
+        let prompt = self.one_line(question, "(Space to tick, Enter when done)", "Your picks");
+        let options = self.fit_options(options);
         MultiSelect::with_theme(&self.theme)
-            .with_prompt(format!("{question} (Space to tick, Enter when done)"))
-            .items(options)
+            .with_prompt(prompt)
+            .items(&options)
+            .max_length(self.menu_height())
             .interact()
             .map_err(interrupted)
     }
@@ -417,6 +519,48 @@ impl Prompter for Scripted {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_wider_than_the_terminal_does_not_fit() {
+        // The question from the bug report, with its hint, in a terminal
+        // 120 columns wide: it wrapped, and every key press left a copy.
+        let question = "Now your podcasts. These are the ones you follow on Spotify. \
+                        Which should go in? (Space to tick, Enter when done)";
+        assert!(!fits_on_one_line(question, 120));
+        assert!(fits_on_one_line(
+            "Which should go in? (Space to tick, Enter when done)",
+            80
+        ));
+    }
+
+    #[test]
+    fn the_room_for_dialoguer_is_counted() {
+        let question = "x".repeat(70);
+        assert!(fits_on_one_line(&question, 70 + PROMPT_ROOM));
+        assert!(!fits_on_one_line(&question, 70 + PROMPT_ROOM - 1));
+    }
+
+    #[test]
+    fn an_unknown_width_never_wraps() {
+        assert!(fits_on_one_line(&"x".repeat(500), 0));
+        assert_eq!(fit_option(&"x".repeat(500), 0).len(), 500);
+    }
+
+    #[test]
+    fn long_options_are_cut_to_the_terminal() {
+        let name = "Nova Lectio - Storie di Geopolitica, Economia e Strategia per capire il mondo";
+        let cut = fit_option(name, 40);
+        assert_eq!(measure_text_width(&cut), 40 - ITEM_ROOM);
+        assert!(cut.ends_with('…'));
+        assert_eq!(fit_option("Grano", 40), "Grano");
+    }
+
+    #[test]
+    fn options_are_measured_by_columns_not_bytes() {
+        // Accented letters take two bytes but one column.
+        let name = "è".repeat(30);
+        assert_eq!(fit_option(&name, 40), name);
+    }
 
     #[test]
     fn enter_accepts_the_suggestion() {
