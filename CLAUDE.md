@@ -47,7 +47,8 @@ cargo fmt --all
 ```
 
 All four must pass before committing. GitHub runs the last three on every pull request
-(`.github/workflows/ci.yml`).
+(`.github/workflows/ci.yml`), except one that only changes documentation. To save
+Actions minutes, CI does not run again on `master` after a merge.
 
 `.github/workflows/release.yml` builds the downloadable programs and publishes them.
 It publishes by itself when a change to the root `Cargo.toml` reaches `master` with a
