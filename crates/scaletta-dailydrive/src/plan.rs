@@ -8,6 +8,7 @@ use scaletta_core::{
 use crate::config::{DailyDriveConfig, EpisodeMode, PodcastConfig};
 use crate::error::{Error, Result};
 use crate::mix::mix;
+use crate::rotation::{RotationState, rotate};
 use crate::select::{Pools, select_music};
 use crate::source::Source;
 use crate::state::State;
@@ -19,6 +20,10 @@ pub struct Plan {
     pub items: Vec<Item>,
     /// Things worth telling the user that did not stop the run.
     pub notes: Vec<String>,
+    /// What the podcast rotation decided and learned, when it is switched on.
+    pub rotation: Option<RotationState>,
+    /// How each show in the rotation stands, and why it is in or out.
+    pub rotation_report: Vec<String>,
 }
 
 impl Plan {
@@ -93,21 +98,74 @@ pub enum Refresh {
 ///
 /// Any failed lookup ends the run with an error. A playlist built from half
 /// the sources would replace a good one, so stopping is the safer outcome.
+///
+/// `previous` is what the last run left behind, which the podcast rotation
+/// learns from. `now` is the time of the run, in seconds since 1970.
 pub fn plan(
     source: &mut impl Source,
     settings: &DailyDriveConfig,
     market: Option<&str>,
     rng: &mut Rng,
+    previous: Option<&State>,
+    now: u64,
 ) -> Result<Plan> {
     let mut notes = Vec::new();
-    let (pinned, episodes) = gather_episodes(source, settings, market, &mut notes)?;
+    let (pinned, mut episodes) = gather_episodes(source, settings, market, &mut notes)?;
+
+    let mut rotation = None;
+    let mut rotation_report = Vec::new();
+    if let Some(rotation_settings) = &settings.rotation {
+        let today = i64::try_from(now / 86_400).unwrap_or(i64::MAX);
+        let outcome = rotate(
+            source,
+            rotation_settings,
+            &listed_shows(settings)?,
+            previous.and_then(|state| state.rotation.as_ref()),
+            today,
+            market,
+        )?;
+        add_new(&mut episodes, &pinned, &outcome.state.episodes);
+        rotation = Some(outcome.state);
+        rotation_report = outcome.report;
+    }
+
     let tracks = gather_music(source, settings, market, rng, &mut notes)?;
 
     let items = mix(pinned, episodes, tracks, &settings.pattern);
     if items.is_empty() {
         return Err(Error::Empty);
     }
-    Ok(Plan { items, notes })
+    Ok(Plan {
+        items,
+        notes,
+        rotation,
+        rotation_report,
+    })
+}
+
+/// The IDs of the shows the settings list one by one, alternates included.
+fn listed_shows(settings: &DailyDriveConfig) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
+    for podcast in &settings.podcasts {
+        ids.push(spotify_id(&podcast.show, "show")?);
+        for alternate in &podcast.alternates {
+            ids.push(spotify_id(&alternate.show, "show")?);
+        }
+    }
+    Ok(ids)
+}
+
+/// Appends the rotation's episodes, leaving out any already there.
+fn add_new(episodes: &mut Vec<Episode>, pinned: &[Episode], extra: &[Episode]) {
+    for episode in extra {
+        let present = pinned
+            .iter()
+            .chain(episodes.iter())
+            .any(|e| e.uri == episode.uri);
+        if !present {
+            episodes.push(episode.clone());
+        }
+    }
 }
 
 /// Looks for newer episodes and, if there are any, plans the playlist again
@@ -124,7 +182,12 @@ pub fn refresh_podcasts(
     previous: &State,
 ) -> Result<Refresh> {
     let mut notes = Vec::new();
-    let (pinned, episodes) = gather_episodes(source, settings, market, &mut notes)?;
+    let (pinned, mut episodes) = gather_episodes(source, settings, market, &mut notes)?;
+    // The rotation's picks stay as the last full run chose them, so the
+    // drive does not change its mind halfway through the day.
+    if let Some(rotation) = &previous.rotation {
+        add_new(&mut episodes, &pinned, &rotation.episodes);
+    }
 
     // Pinned episodes first, then the rest: the order `mix` puts them in.
     let found: Vec<&str> = pinned
@@ -137,7 +200,12 @@ pub fn refresh_podcasts(
     }
 
     let items = mix(pinned, episodes, previous.tracks.clone(), &settings.pattern);
-    Ok(Refresh::Changed(Plan { items, notes }))
+    Ok(Refresh::Changed(Plan {
+        items,
+        notes,
+        rotation: previous.rotation.clone(),
+        rotation_report: Vec::new(),
+    }))
 }
 
 /// Fetches the episodes of every configured show, each according to its
@@ -205,6 +273,7 @@ fn resolve_show(
         Some(name) => Ok(Show {
             id: spotify_id(show, "show")?,
             name: name.to_string(),
+            ..Show::default()
         }),
         None => Ok(source.show(show, market)?),
     }
@@ -373,9 +442,23 @@ mod tests {
         knows_finished: bool,
         /// URIs of the episodes the user has finished.
         finished: Vec<String>,
+        /// The shows the user follows, by ID.
+        followed: Vec<&'static str>,
+        /// The day (since 1970) every show's newest episode came out. Without
+        /// it, episodes have no release date.
+        newest_day: Option<i64>,
     }
 
     const EPISODES_PER_SHOW: usize = 120;
+    /// The time of every planned run: 10 December 2026, at noon.
+    const NOW: u64 = 1_796_904_000;
+    const TODAY: i64 = 20_797;
+
+    #[test]
+    fn the_test_clock_is_on_the_day_it_says() {
+        assert_eq!(TODAY, scaletta_core::days_from_civil(2026, 12, 10));
+        assert_eq!(NOW / 86_400, 20_797);
+    }
 
     /// A fake logged in so that finished episodes are known, with the given
     /// ones finished.
@@ -410,6 +493,7 @@ mod tests {
             Ok(Show {
                 id: show.to_string(),
                 name: format!("Looked-up {show}"),
+                ..Show::default()
             })
         }
 
@@ -429,11 +513,19 @@ mod tests {
             Ok((offset + 1..=last)
                 .map(|n| {
                     let uri = format!("{}/e{n}", show.name);
+                    // Episode 1 came out on `newest_day`, each older one a
+                    // day before.
+                    let released_day = self
+                        .newest_day
+                        .map(|day| day + 1 - i64::try_from(n).unwrap_or(0));
                     Episode {
                         finished: self.finished.contains(&uri),
                         uri,
                         name: format!("Episode {n}"),
                         show: show.name.clone(),
+                        duration_ms: 15 * 60 * 1000,
+                        released_day,
+                        resume_position_ms: 0,
                     }
                 })
                 .collect())
@@ -441,6 +533,29 @@ mod tests {
 
         fn knows_finished_episodes(&self) -> bool {
             self.knows_finished
+        }
+
+        fn followed_shows(&mut self) -> scaletta_core::Result<Vec<Show>> {
+            self.calls.push("followed".to_string());
+            Ok(self
+                .followed
+                .iter()
+                .map(|id| Show {
+                    id: id.to_string(),
+                    name: format!("Followed {id}"),
+                    ..Show::default()
+                })
+                .collect())
+        }
+
+        fn search_shows(
+            &mut self,
+            query: &str,
+            _limit: u8,
+            _market: Option<&str>,
+        ) -> scaletta_core::Result<Vec<Show>> {
+            self.calls.push(format!("search shows {query}"));
+            Ok(Vec::new())
         }
 
         fn top_tracks(
@@ -478,7 +593,14 @@ mod tests {
         let settings = parse(&format!(
             "playlist = \"{PLAYLIST}\"\nshuffle = false\n{table}"
         ))?;
-        plan(spotify, &settings, Some("IT"), &mut Rng::with_seed(1))
+        plan(
+            spotify,
+            &settings,
+            Some("IT"),
+            &mut Rng::with_seed(1),
+            None,
+            NOW,
+        )
     }
 
     #[test]
@@ -883,6 +1005,7 @@ mod tests {
             tracks: vec![crate::state::tests::track(1), crate::state::tests::track(2)],
             updated_at: 100,
             music_chosen_at: 100,
+            rotation: None,
         }
     }
 
@@ -896,6 +1019,60 @@ mod tests {
             "pattern = \"PM\"\n[[podcasts]]\nshow = \"{OTHER_SHOW}\"\nname = \"Talk\"\n\
              [[podcasts]]\nshow = \"{SHOW}\"\nname = \"News\"\npinned = true"
         )
+    }
+
+    #[test]
+    fn the_rotation_adds_followed_shows_after_the_listed_ones() {
+        let mut spotify = FakeSpotify {
+            followed: vec![SHOW, THIRD_SHOW],
+            newest_day: Some(TODAY),
+            ..listener(&[])
+        };
+        let result = run(
+            &mut spotify,
+            &format!(
+                "songs = 0\n[[podcasts]]\nshow = \"{OTHER_SHOW}\"\nname = \"Talk\"\n\
+                 [[podcasts]]\nshow = \"{SHOW}\"\nname = \"News\"\n\
+                 [rotation]\ndiscover_per_week = 0"
+            ),
+        )
+        .unwrap();
+
+        // SHOW is listed, so only THIRD_SHOW is the rotation's to choose.
+        assert_eq!(
+            uris(&result),
+            ["Talk/e1", "News/e1", &format!("Followed {THIRD_SHOW}/e1")]
+        );
+        let rotation = result.rotation.unwrap();
+        assert_eq!(rotation.shows.keys().collect::<Vec<_>>(), [THIRD_SHOW]);
+        assert_eq!(result.rotation_report.len(), 1);
+    }
+
+    #[test]
+    fn the_rotation_needs_a_login_that_says_what_was_heard() {
+        let mut spotify = FakeSpotify::default();
+        let error = run(&mut spotify, "[rotation]").unwrap_err();
+        assert!(matches!(error, Error::RotationNeedsLogin));
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_rotations_picks() {
+        let mut spotify = FakeSpotify::default();
+        let mut previous = state_with(&["News/e2", "Talk/e2"]);
+        previous.rotation = Some(crate::rotation::RotationState {
+            episodes: vec![Episode {
+                uri: "Picked/e1".to_string(),
+                ..Episode::default()
+            }],
+            ..Default::default()
+        });
+
+        let Refresh::Changed(plan) = refresh(&mut spotify, &two_shows(), &previous).unwrap() else {
+            panic!("the newer episodes should be swapped in");
+        };
+        assert_eq!(plan.episode_uris(), ["News/e1", "Talk/e1", "Picked/e1"]);
+        assert_eq!(plan.rotation, previous.rotation);
+        assert!(!spotify.calls.contains(&"followed".to_string()));
     }
 
     #[test]

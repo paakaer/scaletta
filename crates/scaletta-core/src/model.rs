@@ -18,7 +18,12 @@ pub struct Track {
 }
 
 /// A podcast episode, identified by its Spotify URI (`spotify:episode:<id>`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Default` gives an empty episode, so code that only cares about a few
+/// fields can write `Episode { uri, ..Episode::default() }`. Fields added
+/// after Daily Drive started saving episodes are read as their default from
+/// older files.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Episode {
     pub uri: String,
     pub name: String,
@@ -28,6 +33,17 @@ pub struct Episode {
     /// for a logged-in user who granted the playback position permission;
     /// otherwise this is `false`.
     pub finished: bool,
+    /// How long the episode is. `0` when Spotify did not say.
+    #[serde(default)]
+    pub duration_ms: u64,
+    /// The day it came out, in days since 1970, when Spotify said.
+    #[serde(default)]
+    pub released_day: Option<i64>,
+    /// How far into the episode the user got, under the same conditions as
+    /// `finished`. Spotify often puts this back to `0` once an episode is
+    /// finished, so read the two together.
+    #[serde(default)]
+    pub resume_position_ms: u64,
 }
 
 /// One time a track was played.
@@ -51,11 +67,15 @@ pub struct Playlist {
 }
 
 /// A podcast.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Show {
     /// The part of the Spotify link after `/show/`.
     pub id: String,
     pub name: String,
+    /// Who makes it, for example `Will Media`. Empty when not known.
+    pub publisher: String,
+    /// The languages it is in, as Spotify writes them: `it`, `en-US`.
+    pub languages: Vec<String>,
 }
 
 /// How far back Spotify looks when it ranks what the user plays most.
@@ -189,7 +209,7 @@ mod tests {
             uri: "spotify:episode:1".to_string(),
             name: "Morning news".to_string(),
             show: "Daily Brief".to_string(),
-            finished: false,
+            ..Episode::default()
         });
         assert_eq!(episode.to_string(), "[Daily Brief] Morning news");
         assert_eq!(episode.uri(), "spotify:episode:1");

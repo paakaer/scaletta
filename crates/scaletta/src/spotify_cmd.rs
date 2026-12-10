@@ -186,6 +186,7 @@ mod tests {
         let shows = [Show {
             id: "6z4NLXyHPga1UmSJsPK7G1".to_string(),
             name: "Freakonomics Radio".to_string(),
+            ..Show::default()
         }];
         assert_eq!(
             show_listing(&shows),

@@ -50,7 +50,7 @@ mod tests {
                 uri: format!("{prefix}{n}"),
                 name: format!("Episode {n}"),
                 show: "Show".to_string(),
-                finished: false,
+                ..Episode::default()
             })
             .collect()
     }

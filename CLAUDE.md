@@ -14,7 +14,8 @@ crate and its own subcommand.
   Spotify for episodes and songs through the `Source` trait, and returns a `Plan`. It
   never writes to Spotify: the binary takes the plan and updates the playlist. The one
   file it owns is `dailydrive-state.json` (what the last run wrote), which a podcast
-  refresh builds on. Tests use a stand-in `Source`, so they need no HTTP.
+  refresh builds on. The podcast rotation (`rotation.rs`) keeps what it has learned
+  about each followed show in the same file. Tests use a stand-in `Source`, so they need no HTTP.
 
 - `crates/scaletta-history`: listening history. An SQLite file (`history.db`) holding
   one row per play, and the queries behind the statistics. SQLite is compiled in
@@ -154,6 +155,12 @@ relying on them, because Spotify changed its API several times in 2026.
   `user-read-playback-position`. Without it the field is absent, which must not be
   read as "unfinished": the client reports through `knows_finished_episodes` whether
   the flag can be trusted.
+- Episodes also carry `resume_point.resume_position_ms` (how far the user got),
+  `duration_ms` and `release_date` (`2026-12-08`, or only the month or year). Users
+  report that `fully_played` read from a show's episode list does not always match
+  the app, so the rotation counts an episode as heard from 80% of its length too.
+  Shows carry `publisher` and `languages`. Nothing in the API lists similar shows;
+  the rotation's discovery is a search by publisher and topic.
 - Tracks carry `external_ids.isrc`, the code of the recording. The reference marks
   `external_ids` as deprecated, so nothing may depend on it being there; duplicate
   detection falls back to title and artists.

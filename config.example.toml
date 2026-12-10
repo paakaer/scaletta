@@ -116,6 +116,24 @@ show = "https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1"
 # playlists = 35
 # genres = 30
 
+# Podcast rotation: instead of (or as well as) listing shows one by one, let
+# the podcasts you follow take turns. Shows you hear most of come almost every
+# day; shows you dip into come every few days; shows you never touch get a
+# retry every few weeks. Needs a login (`scaletta auth login`). Shows listed
+# under [[dailydrive.podcasts]] are left to those settings.
+# [dailydrive.rotation]
+# Podcast time per drive, in minutes, on top of the listed shows.
+# minutes = 60
+# Longer episodes come only from shows you listen to regularly.
+# long_episode_minutes = 40
+# Followed shows to leave out.
+# exclude = ["https://open.spotify.com/show/a-show-id"]
+# Subjects to look for new podcasts in. Shows by the makers of your favourites
+# are looked for anyway.
+# topics = ["economia", "attualità"]
+# How many podcasts you do not follow to try each week. 0 turns this off.
+# discover_per_week = 2
+
 # ---------------------------------------------------------------------------
 # Rediscover: a playlist of all-time favourites you have stopped playing.
 # Run it with `scaletta rediscover run`; add `--dry-run` to only look.

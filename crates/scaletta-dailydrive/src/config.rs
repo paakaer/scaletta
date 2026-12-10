@@ -40,6 +40,47 @@ pub struct DailyDriveConfig {
 
     #[serde(default)]
     pub music: MusicConfig,
+
+    /// The `[dailydrive.rotation]` table. When present, the podcasts the
+    /// user follows take turns in the playlist, as often as the user
+    /// actually listens to them.
+    pub rotation: Option<RotationConfig>,
+}
+
+/// The `[dailydrive.rotation]` table: podcasts chosen from the ones the user
+/// follows, learning from how much of each they hear.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RotationConfig {
+    /// Podcast time per drive, in minutes. Shows listed under
+    /// `[[dailydrive.podcasts]]` come on top of it.
+    pub minutes: u32,
+
+    /// Episodes longer than this go in only from shows the user listens to
+    /// regularly.
+    pub long_episode_minutes: u32,
+
+    /// Followed shows to leave out of the rotation: IDs, links or URIs.
+    pub exclude: Vec<String>,
+
+    /// Subjects to look for new podcasts in, for example `economia`.
+    pub topics: Vec<String>,
+
+    /// How many podcasts the user does not follow to try, per week. `0`
+    /// turns the search for new podcasts off.
+    pub discover_per_week: u32,
+}
+
+impl Default for RotationConfig {
+    fn default() -> Self {
+        RotationConfig {
+            minutes: 60,
+            long_episode_minutes: 40,
+            exclude: Vec::new(),
+            topics: Vec::new(),
+            discover_per_week: 2,
+        }
+    }
 }
 
 /// One `[[dailydrive.podcasts]]` entry.
@@ -276,7 +317,27 @@ impl DailyDriveConfig {
         {
             return Err(Error::Config(format!("{blank:?} is not a genre")));
         }
-        if self.podcasts.is_empty() && self.songs == 0 {
+        if let Some(rotation) = &self.rotation {
+            for show in &rotation.exclude {
+                spotify_id(show, "show")?;
+            }
+            if rotation.minutes == 0 {
+                return Err(Error::Config(
+                    "[dailydrive.rotation] `minutes` must be more than 0; to stop the \
+                     rotation, remove the table"
+                        .to_string(),
+                ));
+            }
+            if rotation.discover_per_week > 7 {
+                return Err(Error::Config(
+                    "[dailydrive.rotation] `discover_per_week` can be at most 7".to_string(),
+                ));
+            }
+            if let Some(blank) = rotation.topics.iter().find(|topic| topic.trim().is_empty()) {
+                return Err(Error::Config(format!("{blank:?} is not a topic")));
+            }
+        }
+        if self.podcasts.is_empty() && self.rotation.is_none() && self.songs == 0 {
             return Err(Error::Config(
                 "there are no podcasts and `songs` is 0, so the playlist would be empty"
                     .to_string(),
@@ -310,10 +371,57 @@ pub(crate) mod tests {
         assert!(settings.shuffle);
         assert!(settings.describe);
         assert!(settings.podcasts.is_empty());
+        assert_eq!(settings.rotation, None);
         assert_eq!(settings.music, MusicConfig::default());
         assert_eq!(settings.music.top_tracks, 30);
         // Only top tracks are switched on, so they carry all the weight.
         assert_eq!(settings.music.weights(), [1, 0, 0]);
+    }
+
+    #[test]
+    fn an_empty_rotation_table_takes_the_defaults() {
+        let settings = parse(&format!("playlist = \"{PLAYLIST}\"\n[rotation]\n")).unwrap();
+        assert_eq!(settings.rotation, Some(RotationConfig::default()));
+        assert_eq!(RotationConfig::default().minutes, 60);
+    }
+
+    #[test]
+    fn reads_the_rotation() {
+        let settings = parse(&format!(
+            r#"
+            playlist = "{PLAYLIST}"
+            songs = 0
+
+            [rotation]
+            minutes = 45
+            long_episode_minutes = 30
+            exclude = ["{SHOW}"]
+            topics = ["economia"]
+            discover_per_week = 0
+            "#
+        ))
+        .unwrap();
+        let rotation = settings.rotation.unwrap();
+        assert_eq!(rotation.minutes, 45);
+        assert_eq!(rotation.long_episode_minutes, 30);
+        assert_eq!(rotation.exclude, [SHOW]);
+        assert_eq!(rotation.topics, ["economia"]);
+        assert_eq!(rotation.discover_per_week, 0);
+    }
+
+    #[test]
+    fn rejects_a_rotation_that_cannot_work() {
+        let base = format!("playlist = \"{PLAYLIST}\"\n[rotation]\n");
+        for (extra, expected) in [
+            ("minutes = 0", "minutes"),
+            ("discover_per_week = 8", "at most 7"),
+            ("topics = [\" \"]", "not a topic"),
+            ("exclude = [\"not a show\"]", "show"),
+            ("speed = 2", "unknown field"),
+        ] {
+            let error = parse(&format!("{base}{extra}")).unwrap_err().to_string();
+            assert!(error.contains(expected), "{extra}: {error}");
+        }
     }
 
     #[test]

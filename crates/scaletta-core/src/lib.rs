@@ -40,6 +40,6 @@ pub use model::{Episode, Item, Play, Playlist, Show, TimeRange, Track};
 pub use notify::{Notifier, NotifyConfig, TelegramConfig};
 pub use time::{
     DAY_MS, YearMonth, civil_from_days, days_from_civil, format_utc, month_start_ms,
-    parse_timestamp_ms,
+    parse_date_days, parse_timestamp_ms,
 };
 pub use token::{AppToken, LOGIN_LIFETIME_SECS, TokenStore, UserToken, unix_now};

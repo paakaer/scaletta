@@ -23,6 +23,12 @@ pub trait Source {
     /// allows it, Spotify reports every episode as unfinished.
     fn knows_finished_episodes(&self) -> bool;
 
+    /// The podcasts the logged-in user follows.
+    fn followed_shows(&mut self) -> Result<Vec<Show>>;
+
+    /// Podcasts whose name or description matches `query`.
+    fn search_shows(&mut self, query: &str, limit: u8, market: Option<&str>) -> Result<Vec<Show>>;
+
     fn top_tracks(&mut self, range: TimeRange, count: usize) -> Result<Vec<Track>>;
 
     fn search_tracks(&mut self, query: &str, limit: u8, market: Option<&str>)
@@ -51,6 +57,14 @@ impl Source for SpotifyClient {
 
     fn knows_finished_episodes(&self) -> bool {
         SpotifyClient::knows_finished_episodes(self)
+    }
+
+    fn followed_shows(&mut self) -> Result<Vec<Show>> {
+        SpotifyClient::followed_shows(self)
+    }
+
+    fn search_shows(&mut self, query: &str, limit: u8, market: Option<&str>) -> Result<Vec<Show>> {
+        SpotifyClient::search_shows(self, query, limit, market)
     }
 
     fn top_tracks(&mut self, range: TimeRange, count: usize) -> Result<Vec<Track>> {
