@@ -21,12 +21,16 @@ scaletta-playlists = { path = "crates/scaletta-playlists" }
 anyhow = "1"
 base64 = "0.23"
 clap = { version = "4.6", features = ["derive"] }
+# Colours and terminal handling; the two crates below build on it.
+console = "0.16"
+# Questions in the terminal: menus, yes/no, hidden input for secrets.
+dialoguer = { version = "0.12", default-features = false, features = ["password"] }
 dirs = "7"
 fastrand = "2"
 getrandom = "0.4"
+# Spinners while scaletta waits for Spotify.
+indicatif = "0.18"
 mockito = "1.7"
-# Reads a secret from the terminal without showing it.
-rpassword = "7"
 # `bundled` compiles SQLite into the program, so nothing has to be installed.
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

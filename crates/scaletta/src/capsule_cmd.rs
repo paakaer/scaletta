@@ -4,7 +4,7 @@ use scaletta_core::{Error, TimeRange, YearMonth, unix_now};
 use scaletta_playlists::capsule::{CapsuleConfig, CapsuleStore};
 
 use crate::rediscover_cmd::track_list;
-use crate::session;
+use crate::{session, ui};
 
 /// The file that records which playlist holds which month's capsule.
 const CAPSULES_FILE: &str = "capsules.json";
@@ -40,11 +40,13 @@ pub fn run(command: CapsuleCommand) -> Result<()> {
     let month = month.unwrap_or_else(|| default_month(unix_now()));
     let name = settings.playlist_name(month);
 
-    let tracks = client.top_tracks(TimeRange::Short, settings.songs)?;
+    let tracks = ui::while_waiting("Asking Spotify for your top tracks...", || {
+        client.top_tracks(TimeRange::Short, settings.songs)
+    })?;
     if tracks.is_empty() {
         bail!("Spotify returned no top tracks, so there is nothing to save");
     }
-    println!("{name}");
+    println!("{}", ui::heading(&name));
     print!("{}", track_list(&tracks));
 
     let store = CapsuleStore::new(paths.file(CAPSULES_FILE));
@@ -53,8 +55,14 @@ pub fn run(command: CapsuleCommand) -> Result<()> {
 
     if dry_run {
         match existing {
-            Some(_) => println!("Dry run: the capsule for {month} would be updated."),
-            None => println!("Dry run: a playlist named \"{name}\" would be created."),
+            Some(_) => println!(
+                "{}",
+                ui::dry_run(&format!("the capsule for {month} would be updated."))
+            ),
+            None => println!(
+                "{}",
+                ui::dry_run(&format!("a playlist named \"{name}\" would be created."))
+            ),
         }
         return Ok(());
     }
@@ -63,7 +71,9 @@ pub fn run(command: CapsuleCommand) -> Result<()> {
         Some(id) => id,
         None => {
             let description = format!("The tracks played most around {month}. Saved by scaletta.");
-            let created = client.create_playlist(&name, &description, settings.public)?;
+            let created = ui::while_waiting("Creating the playlist...", || {
+                client.create_playlist(&name, &description, settings.public)
+            })?;
             // Recorded before the tracks go in: if filling it fails, the
             // next run finishes this playlist instead of making another.
             capsules.remember(month, created.id.clone());
@@ -73,8 +83,16 @@ pub fn run(command: CapsuleCommand) -> Result<()> {
     };
 
     let uris: Vec<String> = tracks.into_iter().map(|track| track.uri).collect();
-    client.replace_playlist_items(&playlist_id, &uris)?;
-    println!("Saved {} songs to the playlist \"{name}\".", uris.len());
+    ui::while_waiting("Saving the songs...", || {
+        client.replace_playlist_items(&playlist_id, &uris)
+    })?;
+    println!(
+        "{}",
+        ui::success(&format!(
+            "Saved {} songs to the playlist \"{name}\".",
+            uris.len()
+        ))
+    );
     Ok(())
 }
 

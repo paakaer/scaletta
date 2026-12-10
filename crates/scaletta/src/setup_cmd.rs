@@ -16,7 +16,7 @@ use scaletta_core::{
 };
 use scaletta_dailydrive::{EpisodeMode, MixPattern};
 
-use crate::prompt::{Prompter, Terminal, ask_or, ask_until, choose, confirm};
+use crate::prompt::{Prompter, Terminal, ask_until, ask_until_or};
 use crate::session;
 
 /// How long the browser login may take.
@@ -92,7 +92,7 @@ pub fn run() -> Result<()> {
     let text = render(&answers, unix_now());
     save(&config_file, &text)?;
     prompter.say("");
-    prompter.say(&format!("Saved your settings to {}", config_file.display()));
+    prompter.success(&format!("Saved your settings to {}", config_file.display()));
     prompter.say(&next_steps(&answers));
     Ok(())
 }
@@ -116,13 +116,13 @@ pub fn converse(
     backend: &mut dyn Backend,
     config_file: &Path,
 ) -> Result<Option<Answers>> {
-    prompter.say("scaletta setup");
+    prompter.heading("scaletta setup");
     prompter.say("");
     prompter.say(&format!(
         "This asks a few questions and writes your settings to\n{}",
         config_file.display()
     ));
-    prompter.say("Press Enter to accept an answer shown in [brackets].");
+    prompter.say("Press Enter to accept a suggested answer.");
     prompter.say("Press Ctrl-C to stop; the settings are only written at the end.");
 
     if config_file.exists() {
@@ -132,7 +132,7 @@ pub fn converse(
              keeps the old one as config.toml.bak. Settings it does not ask about, such as\n\
              [rediscover], are not carried over.",
         );
-        if !confirm(prompter, "Replace it", false)? {
+        if !prompter.confirm("Replace it", false)? {
             prompter.say("Nothing was changed.");
             return Ok(None);
         }
@@ -156,7 +156,7 @@ fn ask_spotify_app(
     backend: &mut dyn Backend,
 ) -> Result<SpotifyConfig> {
     prompter.say("");
-    prompter.say("Step 1 of 4: your Spotify app");
+    prompter.heading("Step 1 of 4: your Spotify app");
     prompter.say("");
     prompter.say(&format!(
         "scaletta acts as a Spotify \"developer app\" that you create once:\n\
@@ -182,19 +182,19 @@ fn ask_spotify_app(
             if !secret.is_empty() {
                 break secret;
             }
-            prompter.say("The client secret cannot be empty.");
+            prompter.warn("The client secret cannot be empty.");
         };
 
-        prompter.say("Checking them with Spotify...");
+        prompter.busy("Checking them with Spotify...");
         let candidate = spotify_config(client_id, client_secret, None);
         match backend.check_credentials(&candidate) {
             Ok(()) => {
-                prompter.say("They work.");
+                prompter.success("They work.");
                 break (candidate.client_id, candidate.client_secret);
             }
             Err(error) => {
-                prompter.say(&format!("Spotify did not accept them: {error:#}"));
-                if !confirm(prompter, "Enter them again", true)? {
+                prompter.warn(&format!("Spotify did not accept them: {error:#}"));
+                if !prompter.confirm("Enter them again", true)? {
                     bail!("setup stopped: the Spotify app's credentials could not be checked");
                 }
             }
@@ -238,17 +238,17 @@ fn ask_login(
     spotify: &SpotifyConfig,
 ) -> Result<bool> {
     prompter.say("");
-    prompter.say("Step 2 of 4: log in to Spotify");
+    prompter.heading("Step 2 of 4: log in to Spotify");
     prompter.say("");
 
     if let Some(days) = backend.login_days_left() {
         prompter.say(&format!(
             "You are already logged in, for another {days} days."
         ));
-        if !confirm(prompter, "Log in again anyway", false)? {
+        if !prompter.confirm("Log in again anyway", false)? {
             return Ok(true);
         }
-    } else if !confirm(prompter, "Log in now", true)? {
+    } else if !prompter.confirm("Log in now", true)? {
         prompter.say("You can log in later with `scaletta auth login`.");
         return Ok(false);
     }
@@ -269,12 +269,12 @@ fn ask_login(
         });
         match outcome {
             Ok(()) => {
-                prompter.say("Logged in.");
+                prompter.success("Logged in.");
                 return Ok(true);
             }
             Err(error) => {
-                prompter.say(&format!("The login did not work: {error:#}"));
-                if !confirm(prompter, "Try again", true)? {
+                prompter.warn(&format!("The login did not work: {error:#}"));
+                if !prompter.confirm("Try again", true)? {
                     prompter.say("You can log in later with `scaletta auth login`.");
                     return Ok(false);
                 }
@@ -290,13 +290,13 @@ fn ask_daily_drive(
     logged_in: bool,
 ) -> Result<Option<DailyDriveAnswers>> {
     prompter.say("");
-    prompter.say("Step 3 of 4: Daily Drive");
+    prompter.heading("Step 3 of 4: Daily Drive");
     prompter.say("");
     prompter.say(
         "Daily Drive fills a playlist with the newest episodes of your podcasts,\n\
          mixed with music.",
     );
-    if !confirm(prompter, "Set it up", true)? {
+    if !prompter.confirm("Set it up", true)? {
         return Ok(None);
     }
 
@@ -304,10 +304,7 @@ fn ask_daily_drive(
     let podcasts = ask_podcasts(prompter, backend, spotify, logged_in)?;
 
     prompter.say("");
-    let songs = ask_until(prompter, "How many songs [19]", |text| {
-        if text.is_empty() {
-            return Ok(19);
-        }
+    let songs = ask_until_or(prompter, "How many songs", "19", |text| {
         match text.parse::<usize>() {
             Ok(count) if count <= 100 => Ok(count),
             _ => Err("Please type a number from 0 to 100.".to_string()),
@@ -316,7 +313,7 @@ fn ask_daily_drive(
 
     let (mut top_tracks, mut genres) = (false, Vec::new());
     if songs > 0 {
-        top_tracks = confirm(prompter, "Take songs from your most played tracks", true)?;
+        top_tracks = prompter.confirm("Take songs from your most played tracks", true)?;
         let typed = prompter
             .ask("Genres to discover new music from, separated by commas (Enter for none)")?;
         genres = typed
@@ -338,16 +335,13 @@ fn ask_daily_drive(
         prompter.say("With no source for songs, the playlist will hold podcasts only.");
     }
 
-    let pattern = ask_until(
+    let pattern = ask_until_or(
         prompter,
-        "Order of podcasts (P) and songs (M), repeated until they run out [PMMMM]",
+        "Order of podcasts (P) and songs (M), repeated until they run out",
+        &MixPattern::default().to_string(),
         |text| {
-            if text.is_empty() {
-                Ok(MixPattern::default())
-            } else {
-                text.parse::<MixPattern>()
-                    .map_err(|error| error.to_string())
-            }
+            text.parse::<MixPattern>()
+                .map_err(|error| error.to_string())
         },
     )?;
 
@@ -369,8 +363,7 @@ fn ask_playlist(
 ) -> Result<String> {
     prompter.say("");
     if logged_in {
-        let choice = choose(
-            prompter,
+        let choice = prompter.choose(
             "Which playlist should it fill? Whatever is in it is replaced on every run.",
             &[
                 "Create a new, empty playlist called \"Daily Drive\"",
@@ -379,13 +372,15 @@ fn ask_playlist(
             0,
         )?;
         if choice == 0 {
+            prompter.busy("Creating the playlist...");
             match backend.create_playlist(spotify, "Daily Drive") {
                 Ok(playlist) => {
-                    prompter.say("Created. You will find \"Daily Drive\" in your Spotify library.");
+                    prompter
+                        .success("Created. You will find \"Daily Drive\" in your Spotify library.");
                     return Ok(playlist.id);
                 }
                 Err(error) => {
-                    prompter.say(&format!("It could not be created: {error:#}"));
+                    prompter.warn(&format!("It could not be created: {error:#}"));
                 }
             }
         }
@@ -398,7 +393,7 @@ fn ask_playlist(
 
     ask_until(
         prompter,
-        "Paste the playlist's link (in Spotify: Share, Copy link to playlist)",
+        "Playlist link (in Spotify: Share, Copy link)",
         |text| {
             spotify_id(text, "playlist")
                 .map(|_| text.to_string())
@@ -427,20 +422,18 @@ fn ask_podcasts(
             continue;
         };
         if podcasts.iter().any(|podcast| podcast.show.id == show.id) {
-            prompter.say(&format!("{} is already on the list.", show.name));
+            prompter.warn(&format!("{} is already on the list.", show.name));
             continue;
         }
 
-        let pinned = confirm(
-            prompter,
+        let pinned = prompter.confirm(
             &format!("Always play {} first, before everything else", show.name),
             false,
         )?;
         // The other modes depend on what Spotify knows you have heard,
         // which it only tells a logged-in user.
         let mode = if logged_in {
-            let choice = choose(
-                prompter,
+            let choice = prompter.choose(
                 "Which episode of it?",
                 &[
                     "The newest",
@@ -458,7 +451,7 @@ fn ask_podcasts(
             EpisodeMode::Newest
         };
 
-        prompter.say(&format!("Added {}.", show.name));
+        prompter.success(&format!("Added {}.", show.name));
         podcasts.push(PodcastAnswer { show, pinned, mode });
     }
 }
@@ -473,19 +466,21 @@ fn find_show(
     typed: &str,
 ) -> Result<Option<Show>> {
     if is_direct_reference(typed) {
+        prompter.busy("Looking it up...");
         return Ok(match backend.show(spotify, typed) {
             Ok(show) => Some(show),
             Err(error) => {
-                prompter.say(&format!("That show could not be found: {error:#}"));
+                prompter.warn(&format!("That show could not be found: {error:#}"));
                 None
             }
         });
     }
 
+    prompter.busy("Searching Spotify...");
     let found = match backend.search_shows(spotify, typed) {
         Ok(found) => found,
         Err(error) => {
-            prompter.say(&format!("The search did not work: {error:#}"));
+            prompter.warn(&format!("The search did not work: {error:#}"));
             return Ok(None);
         }
     };
@@ -500,7 +495,7 @@ fn find_show(
     options.push("None of these");
     // Enter means "none": Spotify's search always finds something, and a
     // stray keypress should not add whatever came first.
-    let choice = choose(prompter, "Which one?", &options, options.len() - 1)?;
+    let choice = prompter.choose("Which one?", &options, options.len() - 1)?;
     // `get` returns `None` for the last option, which is not a show.
     Ok(found.get(choice).cloned())
 }
@@ -516,18 +511,17 @@ fn ask_alerts(
     backend: &mut dyn Backend,
 ) -> Result<Option<NotifyConfig>> {
     prompter.say("");
-    prompter.say("Step 4 of 4: alerts");
+    prompter.heading("Step 4 of 4: alerts");
     prompter.say("");
     prompter.say(
         "When scaletta runs on a schedule, nobody sees it fail. It can send you a\n\
          message instead.",
     );
-    if !confirm(prompter, "Set up alerts", false)? {
+    if !prompter.confirm("Set up alerts", false)? {
         return Ok(None);
     }
 
-    let service = choose(
-        prompter,
+    let service = prompter.choose(
         "Through which service?",
         &[
             "ntfy: an app for your phone, no account needed",
@@ -547,11 +541,11 @@ fn ask_alerts(
         );
         let suggestion = format!("https://ntfy.sh/{}", backend.suggest_topic()?);
         let topic = loop {
-            let topic = ask_or(prompter, "ntfy topic address", &suggestion)?;
+            let topic = prompter.ask_or("ntfy topic address", &suggestion)?;
             if topic.starts_with("https://") || topic.starts_with("http://") {
                 break topic;
             }
-            prompter.say("The address has to start with https://");
+            prompter.warn("The address has to start with https://");
         };
         prompter.say("In the ntfy app, subscribe to the last part of that address.");
         notify.ntfy = Some(topic);
@@ -568,7 +562,7 @@ fn ask_alerts(
             if !token.is_empty() {
                 break token;
             }
-            prompter.say("The bot token cannot be empty.");
+            prompter.warn("The bot token cannot be empty.");
         };
         let chat_id = ask_until(prompter, "Chat ID", |text| {
             if text.is_empty() {
@@ -580,10 +574,11 @@ fn ask_alerts(
         notify.telegram = Some(TelegramConfig { bot_token, chat_id });
     }
 
-    if confirm(prompter, "Send a test message now", true)? {
+    if prompter.confirm("Send a test message now", true)? {
+        prompter.busy("Sending...");
         match backend.send_test_alert(&notify) {
-            Ok(()) => prompter.say("Sent. Check that it arrived."),
-            Err(error) => prompter.say(&format!(
+            Ok(()) => prompter.success("Sent. Check that it arrived."),
+            Err(error) => prompter.warn(&format!(
                 "It could not be sent: {error:#}\n\
                  The settings are saved all the same. Correct them in the file, then try\n\
                  `scaletta notify test`."

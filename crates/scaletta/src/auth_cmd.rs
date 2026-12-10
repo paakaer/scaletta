@@ -4,6 +4,8 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 use scaletta_core::{Authenticator, Config, Paths, SCOPES, TokenStore, UserToken, login, unix_now};
 
+use crate::ui;
+
 #[derive(Debug, Subcommand)]
 pub enum AuthCommand {
     /// Log in to Spotify through the browser.
@@ -36,7 +38,10 @@ pub fn run(command: AuthCommand) -> Result<()> {
             let auth = Authenticator::new(&config.spotify);
             let redirect_uri = &config.spotify.redirect_uri;
 
-            let token = login(
+            // The spinner starts once the link is on screen, and turns
+            // while `login` waits for the browser.
+            let mut waiting = None;
+            let outcome = login(
                 &auth,
                 redirect_uri,
                 SCOPES,
@@ -46,21 +51,33 @@ pub fn run(command: AuthCommand) -> Result<()> {
                         "Open this page in a browser on this computer and approve the request:"
                     );
                     println!();
-                    println!("  {link}");
+                    println!("  {}", ui::link(link));
                     println!();
-                    println!("Waiting for you to finish there (up to {timeout_secs} seconds)...");
                     println!(
-                        "If Spotify shows an error about the redirect URI, add {redirect_uri}"
+                        "{}",
+                        ui::dim(format!(
+                            "If Spotify shows an error about the redirect URI, add {redirect_uri}\n\
+                             to your app in the Spotify developer dashboard and try again."
+                        ))
                     );
-                    println!("to your app in the Spotify developer dashboard and try again.");
+                    waiting = Some(ui::spinner(format!(
+                        "Waiting for you to finish there (up to {timeout_secs} seconds)..."
+                    )));
                 },
-            )?;
+            );
+            if let Some(spinner) = waiting {
+                spinner.finish_and_clear();
+            }
+            let token = outcome?;
             store.save(&token)?;
 
             println!();
             println!(
-                "Logged in. The login is saved in {}",
-                store.path().display()
+                "{}",
+                ui::success(&format!(
+                    "Logged in. The login is saved in {}",
+                    store.path().display()
+                ))
             );
             println!(
                 "Spotify will ask you to log in again in {} days.",
@@ -79,7 +96,10 @@ pub fn run(command: AuthCommand) -> Result<()> {
         }
         AuthCommand::Logout => {
             if store.clear()? {
-                println!("Logged out. Removed {}", store.path().display());
+                println!(
+                    "{}",
+                    ui::success(&format!("Logged out. Removed {}", store.path().display()))
+                );
             } else {
                 println!("There was no saved login.");
             }

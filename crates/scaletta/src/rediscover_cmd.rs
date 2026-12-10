@@ -8,7 +8,7 @@ use scaletta_playlists::Rng;
 use scaletta_playlists::rediscover::{POOL, RediscoverConfig, forgotten};
 
 use crate::history_cmd::HISTORY_FILE;
-use crate::session;
+use crate::{session, ui};
 
 #[derive(Debug, Subcommand)]
 pub enum RediscoverCommand {
@@ -31,8 +31,12 @@ pub fn run(command: RediscoverCommand) -> Result<()> {
         return Err(Error::NotLoggedIn.into());
     }
 
-    let all_time = client.top_tracks(TimeRange::Long, POOL)?;
-    let current = client.top_tracks(settings.missing_from, POOL)?;
+    let (all_time, current) = ui::while_waiting("Asking Spotify for your top tracks...", || {
+        Ok::<_, Error>((
+            client.top_tracks(TimeRange::Long, POOL)?,
+            client.top_tracks(settings.missing_from, POOL)?,
+        ))
+    })?;
     let played_lately = played_lately(&paths, settings.quiet_days)?;
     match &played_lately {
         Some(played) => println!(
@@ -61,13 +65,18 @@ pub fn run(command: RediscoverCommand) -> Result<()> {
     print!("{}", track_list(&tracks));
 
     if dry_run {
-        println!("Dry run: the playlist was not changed.");
+        println!("{}", ui::dry_run("the playlist was not changed."));
     } else {
         let uris: Vec<String> = tracks.into_iter().map(|track| track.uri).collect();
-        client.replace_playlist_items(&settings.playlist, &uris)?;
+        ui::while_waiting("Updating the playlist on Spotify...", || {
+            client.replace_playlist_items(&settings.playlist, &uris)
+        })?;
         println!(
-            "The playlist on Spotify now has these {} songs.",
-            uris.len()
+            "{}",
+            ui::success(&format!(
+                "The playlist on Spotify now has these {} songs.",
+                uris.len()
+            ))
         );
     }
     Ok(())
