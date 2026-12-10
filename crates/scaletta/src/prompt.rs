@@ -72,6 +72,49 @@ pub fn choose(
     }
 }
 
+/// Shows numbered options and returns the positions of the ones chosen,
+/// counting from zero, in the order they were typed. Pressing Enter chooses
+/// none, and `all` chooses every one.
+pub fn choose_many(
+    prompter: &mut dyn Prompter,
+    question: &str,
+    options: &[&str],
+) -> Result<Vec<usize>> {
+    prompter.say(question);
+    for (index, option) in options.iter().enumerate() {
+        prompter.say(&format!("  {}. {option}", index + 1));
+    }
+    ask_until(
+        prompter,
+        "Their numbers, separated by spaces or commas (\"all\" for all, Enter for none)",
+        |text| parse_choices(text, options.len()),
+    )
+}
+
+/// Reads an answer such as `2, 5 1` or `all` into positions counted from
+/// zero. A number typed twice counts once.
+fn parse_choices(text: &str, count: usize) -> Result<Vec<usize>, String> {
+    if text.eq_ignore_ascii_case("all") {
+        return Ok((0..count).collect());
+    }
+
+    let mut chosen = Vec::new();
+    let words = text
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|word| !word.is_empty());
+    for word in words {
+        match word.parse::<usize>() {
+            Ok(number) if (1..=count).contains(&number) => {
+                if !chosen.contains(&(number - 1)) {
+                    chosen.push(number - 1);
+                }
+            }
+            _ => return Err(format!("{word:?} is not a number from 1 to {count}.")),
+        }
+    }
+    Ok(chosen)
+}
+
 /// Asks until `read` accepts the answer. `read` turns the text into a value
 /// or explains what is wrong with it, and the explanation is shown.
 pub fn ask_until<T>(
@@ -227,6 +270,44 @@ mod tests {
                 .shown()
                 .contains("Please type a number from 1 to 3.")
         );
+    }
+
+    #[test]
+    fn choose_many_takes_several_numbers_in_the_order_typed() {
+        let options = ["first", "second", "third"];
+        let mut prompter = Scripted::new(&["3, 1", "2 2,3", "", "ALL"]);
+        assert_eq!(
+            choose_many(&mut prompter, "Which?", &options).unwrap(),
+            [2, 0]
+        );
+        // A number typed twice counts once.
+        assert_eq!(
+            choose_many(&mut prompter, "Which?", &options).unwrap(),
+            [1, 2]
+        );
+        // Enter chooses nothing.
+        assert!(
+            choose_many(&mut prompter, "Which?", &options)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            choose_many(&mut prompter, "Which?", &options).unwrap(),
+            [0, 1, 2]
+        );
+        assert!(prompter.shown().contains("  3. third"));
+    }
+
+    #[test]
+    fn choose_many_asks_again_when_one_of_the_numbers_is_wrong() {
+        let options = ["first", "second", "third"];
+        let mut prompter = Scripted::new(&["1, 4", "0", "1 two", "1-2", "2"]);
+        assert_eq!(choose_many(&mut prompter, "Which?", &options).unwrap(), [1]);
+        let shown = prompter.shown();
+        assert!(shown.contains("\"4\" is not a number from 1 to 3."));
+        assert!(shown.contains("\"0\" is not a number from 1 to 3."));
+        assert!(shown.contains("\"two\" is not a number from 1 to 3."));
+        assert!(shown.contains("\"1-2\" is not a number from 1 to 3."));
     }
 
     #[test]

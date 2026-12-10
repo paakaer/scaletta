@@ -131,6 +131,14 @@ relying on them, because Spotify changed its API several times in 2026.
   playlists. Top tracks and writing playlists need a user login.
 - With a user login, Spotify uses the country of the account and ignores the `market`
   parameter. The `market` setting matters only for calls made without a login.
+- The podcasts a user follows are read from `/v1/me/shows`, at most 50 per request,
+  with the `user-library-read` permission. The reference calls them "saved shows" and
+  does not say that following a podcast in the app is what saves it; scaletta assumes
+  so, and this has not been checked against a real account.
+- There is no way to read the app's Home screen or any suggested podcasts. Nothing in
+  the API recommends shows: top items are artists and tracks only, recently played
+  leaves episodes out, and the recommendation and browse endpoints return tracks and
+  playlists and are deprecated or removed.
 - Episodes carry `resume_point.fully_played` only for a logged-in user who granted
   `user-read-playback-position`. Without it the field is absent, which must not be
   read as "unfinished": the client reports through `knows_finished_episodes` whether

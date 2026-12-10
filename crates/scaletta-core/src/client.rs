@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use ureq::Body;
 use ureq::http::Response;
 
-use crate::auth::{Authenticator, SCOPE_PLAYBACK_POSITION, SCOPE_RECENTLY_PLAYED};
+use crate::auth::{Authenticator, SCOPE_LIBRARY, SCOPE_PLAYBACK_POSITION, SCOPE_RECENTLY_PLAYED};
 use crate::error::{Error, Result};
 use crate::id::spotify_id;
 use crate::model::{Episode, Play, Playlist, Show, TimeRange, Track};
@@ -26,6 +26,8 @@ const PLAYLIST_PAGE: usize = 100;
 const TOP_TRACKS_PAGE: usize = 50;
 /// The most recent plays Spotify returns. It keeps no more than these.
 pub const RECENTLY_PLAYED_MAX: u8 = 50;
+/// The most followed podcasts one request returns.
+const FOLLOWED_SHOWS_PAGE: usize = 50;
 
 /// How often a request is repeated after Spotify says "slow down", and the
 /// longest pause it is willing to sit through each time.
@@ -169,6 +171,43 @@ impl SpotifyClient {
                 name: show.name,
             })
             .collect())
+    }
+
+    /// All the podcasts the logged-in user follows, in the order Spotify
+    /// lists them.
+    ///
+    /// Spotify's API calls these "saved shows". Following a podcast in the
+    /// app is what saves it, though the reference does not spell that out.
+    pub fn followed_shows(&mut self) -> Result<Vec<Show>> {
+        self.require_user()?;
+        self.require_scope(SCOPE_LIBRARY)?;
+
+        let mut shows = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page: Page<SavedShow> = self.get(
+                "/me/shows",
+                &[
+                    ("limit", FOLLOWED_SHOWS_PAGE.to_string()),
+                    ("offset", offset.to_string()),
+                ],
+            )?;
+            offset += page.items.len();
+            let last_page = page.next.is_none() || page.items.is_empty();
+            shows.extend(
+                page.items
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|saved| saved.show)
+                    .map(|show| Show {
+                        id: show.id,
+                        name: show.name,
+                    }),
+            );
+            if last_page {
+                return Ok(shows);
+            }
+        }
     }
 
     /// The tracks the logged-in user plays most, up to `count` of them.
@@ -510,6 +549,14 @@ struct ApiShow {
     name: String,
 }
 
+/// One entry of the list of followed podcasts.
+#[derive(Deserialize)]
+struct SavedShow {
+    /// Absent when the podcast is no longer available.
+    #[serde(default)]
+    show: Option<ApiShow>,
+}
+
 #[derive(Deserialize)]
 struct ApiPlaylist {
     id: String,
@@ -799,6 +846,79 @@ mod tests {
     }
 
     #[test]
+    fn followed_shows_are_read_page_by_page_and_gaps_are_skipped() {
+        let mut fx = user();
+        let page = |offset: &str| {
+            Matcher::AllOf(vec![
+                Matcher::UrlEncoded("offset".into(), offset.into()),
+                Matcher::UrlEncoded("limit".into(), "50".into()),
+            ])
+        };
+        // Four entries, two of them without a show to read.
+        let first_page = fx
+            .server
+            .mock("GET", "/me/shows")
+            .match_header("authorization", "Bearer user-access")
+            .match_query(page("0"))
+            .with_body(
+                r#"{"href":"x","limit":50,"offset":0,"total":5,"previous":null,"next":"more",
+                    "items":[
+                    {"added_at":"2026-12-01T07:00:00Z",
+                     "show":{"id":"showA","name":"Morning News","total_episodes":900}},
+                    null,
+                    {"added_at":"2026-11-20T07:00:00Z","show":null},
+                    {"added_at":"2026-11-02T07:00:00Z","show":{"id":"showB","name":"Long Talks"}}
+                ]}"#,
+            )
+            .create();
+        // The next page starts after the four entries received, gaps included.
+        let second_page = fx
+            .server
+            .mock("GET", "/me/shows")
+            .match_query(page("4"))
+            .with_body(
+                r#"{"next":null,"items":[
+                    {"added_at":"2026-10-01T07:00:00Z","show":{"id":"showC","name":"History"}}
+                ]}"#,
+            )
+            .create();
+
+        let shows = fx.client.followed_shows().unwrap();
+
+        first_page.assert();
+        second_page.assert();
+        let found: Vec<(&str, &str)> = shows
+            .iter()
+            .map(|show| (show.id.as_str(), show.name.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("showA", "Morning News"),
+                ("showB", "Long Talks"),
+                ("showC", "History")
+            ]
+        );
+    }
+
+    #[test]
+    fn following_no_shows_gives_an_empty_list() {
+        let mut fx = user();
+        let mock = fx
+            .server
+            .mock("GET", "/me/shows")
+            .match_query(Matcher::Any)
+            .with_body(r#"{"items":[],"next":null,"total":0}"#)
+            .expect(1)
+            .create();
+
+        let shows = fx.client.followed_shows().unwrap();
+
+        mock.assert();
+        assert!(shows.is_empty());
+    }
+
+    #[test]
     fn recently_played_returns_plays_newest_first() {
         let mut fx = user();
         let mock = fx
@@ -851,6 +971,12 @@ mod tests {
             "{error}"
         );
         assert!(error.to_string().contains("scaletta auth login"), "{error}");
+
+        let error = client.followed_shows().unwrap_err();
+        assert!(
+            matches!(error, Error::MissingPermission { scope } if scope == "user-library-read"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1328,6 +1454,8 @@ mod tests {
         let error = client.replace_playlist_items(PLAYLIST_ID, &[]).unwrap_err();
         assert!(matches!(error, Error::NotLoggedIn), "{error}");
         let error = client.recently_played(10).unwrap_err();
+        assert!(matches!(error, Error::NotLoggedIn), "{error}");
+        let error = client.followed_shows().unwrap_err();
         assert!(matches!(error, Error::NotLoggedIn), "{error}");
         let error = client.create_playlist("x", "", false).unwrap_err();
         assert!(matches!(error, Error::NotLoggedIn), "{error}");
