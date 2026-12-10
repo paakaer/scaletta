@@ -1,12 +1,13 @@
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
+use console::Color;
 use scaletta_core::{Episode, Error, Item, Track, unix_now};
 use scaletta_dailydrive::{
     DailyDriveConfig, MixPattern, Plan, Refresh, Rng, State, StateStore, mix, plan,
     refresh_podcasts,
 };
 
-use crate::session;
+use crate::{session, ui};
 
 #[derive(Debug, Subcommand)]
 pub enum DailydriveCommand {
@@ -78,32 +79,47 @@ fn build_playlist(dry_run: bool, podcasts_only: bool) -> Result<()> {
     // A podcast refresh builds on what an earlier full run left behind.
     let previous = if podcasts_only { store.load()? } else { None };
     if podcasts_only && previous.is_none() {
-        println!("No full run has been recorded yet, so this run chooses the songs too.");
+        println!(
+            "{}",
+            ui::note("No full run has been recorded yet, so this run chooses the songs too.")
+        );
     }
 
-    let plan = match &previous {
-        Some(previous) => match refresh_podcasts(&mut client, &settings, market, previous)? {
-            Refresh::Changed(plan) => plan,
-            Refresh::Unchanged { notes } => {
-                for note in &notes {
-                    println!("Note: {note}");
-                }
-                println!("No newer episodes. The playlist was left as it is.");
-                return Ok(());
+    let waiting = ui::spinner("Asking Spotify for episodes and songs...");
+    // A full run is treated as a refresh that found everything new, so both
+    // kinds of run come out of this `match` as the same type.
+    let outcome = match &previous {
+        Some(previous) => refresh_podcasts(&mut client, &settings, market, previous),
+        None => plan(&mut client, &settings, market, &mut Rng::new()).map(Refresh::Changed),
+    };
+    // Cleared before `?` can return, so an error is not printed beside it.
+    waiting.finish_and_clear();
+
+    let plan = match outcome? {
+        Refresh::Changed(plan) => plan,
+        Refresh::Unchanged { notes } => {
+            for note in &notes {
+                println!("{}", ui::note(note));
             }
-        },
-        None => plan(&mut client, &settings, market, &mut Rng::new())?,
+            println!("No newer episodes. The playlist was left as it is.");
+            return Ok(());
+        }
     };
     print!("{}", report(&plan));
 
     if dry_run {
-        println!("Dry run: the playlist was not changed.");
+        println!("{}", ui::dry_run("the playlist was not changed."));
         return Ok(());
     }
-    client.replace_playlist_items(&settings.playlist, &plan.uris())?;
+    ui::while_waiting("Updating the playlist on Spotify...", || {
+        client.replace_playlist_items(&settings.playlist, &plan.uris())
+    })?;
     println!(
-        "The playlist on Spotify now has these {} items.",
-        plan.items.len()
+        "{}",
+        ui::success(&format!(
+            "The playlist on Spotify now has these {} items.",
+            plan.items.len()
+        ))
     );
 
     let now = unix_now();
@@ -113,7 +129,10 @@ fn build_playlist(dry_run: bool, podcasts_only: bool) -> Result<()> {
         // reported and the run carries on.
         if let Err(error) = client.set_playlist_description(&settings.playlist, &description) {
             println!(
-                "Note: the playlist was updated, but its description could not be changed: {error}"
+                "{}",
+                ui::note(&format!(
+                    "the playlist was updated, but its description could not be changed: {error}"
+                ))
             );
         }
     }
@@ -131,12 +150,15 @@ fn build_playlist(dry_run: bool, podcasts_only: bool) -> Result<()> {
 fn report(plan: &Plan) -> String {
     let mut text = listing(&plan.items);
     text.push_str(&format!(
-        "\n{} episodes and {} songs.\n",
-        plan.episode_count(),
-        plan.track_count()
+        "\n{}\n",
+        ui::dim(format!(
+            "{} episodes and {} songs.",
+            plan.episode_count(),
+            plan.track_count()
+        ))
     ));
     for note in &plan.notes {
-        text.push_str(&format!("Note: {note}\n"));
+        text.push_str(&format!("{}\n", ui::note(note)));
     }
     text
 }
@@ -146,10 +168,11 @@ fn listing(items: &[Item]) -> String {
     let mut text = String::new();
     for (index, item) in items.iter().enumerate() {
         let kind = match item {
-            Item::Episode(_) => "podcast",
-            Item::Track(_) => "music",
+            Item::Episode(_) => ui::label("podcast", 8, Color::Magenta),
+            Item::Track(_) => ui::label("music", 8, Color::Green),
         };
-        text.push_str(&format!("{:>3}. {kind:<8} {item}\n", index + 1));
+        let number = ui::dim(format!("{:>3}.", index + 1));
+        text.push_str(&format!("{number} {kind} {item}\n"));
     }
     text
 }
