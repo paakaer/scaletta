@@ -186,6 +186,14 @@ jobs:
     if: always() && needs.plan.outputs.publish == 'true' && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     # Creates the release and its tag.
+    #
+    # GitHub refuses (HTTP 403, "Resource not accessible by integration") to
+    # let the workflow's token create a tag on a commit whose files under
+    # .github/workflows differ from master's, because the token cannot be
+    # given the `workflows` permission. That only happens when a change to
+    # the workflows is merged while a release is being built. Then press
+    # "Run workflow" on master: it releases the same version from the
+    # current master, where the files match.
     permissions:
       contents: write
     steps:

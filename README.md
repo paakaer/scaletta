@@ -805,6 +805,11 @@ release yet is released as it is.
 If a release fails part-way, open **Actions** on GitHub, choose **Release** and press
 **Run workflow** on `master`. It makes the same check again.
 
+A release that stops at **Publish the release** with `HTTP 403: Resource not accessible
+by integration` means a change to `.github/workflows` was merged while it was being built.
+GitHub does not let the workflow tag an older commit whose workflow files differ from
+`master`. **Run workflow** on `master` publishes the same version from the current `master`.
+
 ## Credits
 
 The Daily Drive feature re-implements the idea behind
