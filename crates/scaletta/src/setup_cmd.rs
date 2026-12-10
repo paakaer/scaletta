@@ -366,8 +366,9 @@ fn ask_playlist(
 ) -> Result<String> {
     prompter.say("");
     if logged_in {
+        prompter.say("Whatever is in the playlist is replaced on every run.");
         let choice = prompter.choose(
-            "Which playlist should it fill? Whatever is in it is replaced on every run.",
+            "Which playlist should it fill?",
             &[
                 "Create a new, empty playlist called \"Daily Drive\"",
                 "Use a playlist I already have",
@@ -471,10 +472,8 @@ fn pick_followed(
     }
 
     let names: Vec<&str> = followed.iter().map(|show| show.name.as_str()).collect();
-    let chosen = prompter.choose_many(
-        "Now your podcasts. These are the ones you follow on Spotify. Which should go in?",
-        &names,
-    )?;
+    prompter.say("Now your podcasts. These are the ones you follow on Spotify.");
+    let chosen = prompter.choose_many("Which should go in?", &names)?;
     Ok(Some(
         chosen
             .into_iter()
