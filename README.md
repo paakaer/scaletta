@@ -151,6 +151,20 @@ you in again, which grants it. Without a login, podcasts are added by name or li
 Setup can be run again. It keeps the previous file as `config.toml.bak`, but settings
 it does not ask about, such as `[rediscover]`, are not carried over to the new file.
 
+How to answer:
+
+- **Choices** are a menu: move with the arrow keys and press Enter.
+- **Yes or no** takes a single key, `y` or `n`.
+- **Podcasts you follow** are a checklist: tick the ones you want with Space, then
+  press Enter.
+- **Suggested answers**, such as the number of songs or the pattern, are shown with
+  the question. Press Enter to accept one, or type your own.
+- **Secrets** are not shown while you type them.
+
+Answers can also be piped in, one per line, for instance to repeat a setup on another
+machine: `scaletta setup < answers.txt`. Without a terminal, setup asks one plain line
+per question.
+
 The rest of this page explains each part, and how to set it by hand.
 
 ## Connect it to Spotify
@@ -537,6 +551,8 @@ Things to know:
   line above warns you a week ahead.
 - **The same user.** Schedule the jobs as the user who ran `scaletta auth login`,
   because the login is kept in that user's folder.
+- **Plain logs.** Output written to a log file has no colours and no spinners; see
+  [How the output looks](#how-the-output-looks).
 
 ## Alerts
 
@@ -629,6 +645,19 @@ Every command explains itself with `--help`.
 |---|---|
 | `SCALETTA_DIR` | The folder for settings, login and history, instead of the [usual one](#where-things-are-kept). |
 | `SCALETTA_CLIENT_ID`, `SCALETTA_CLIENT_SECRET` | The Spotify app's credentials, instead of those in `config.toml`. |
+| `NO_COLOR` | Set to anything, turns colour off. |
+| `CLICOLOR_FORCE` | Set to `1`, keeps colour on even when the output is not a terminal. |
+
+### How the output looks
+
+In a terminal, scaletta uses colour: headings are cyan, a finished step starts with a
+green `✔`, a warning with a yellow `⚠`, and an error with a red `Error:`. Daily Drive
+marks each item as podcast or music. While it waits on Spotify, a spinner shows that
+it is working. Terminals that cannot show `✔` and `⚠` get `OK` and `!` instead.
+
+When the output goes to a file or another program, as in the schedule under
+[Run it on a server](#run-it-on-a-server), it is plain text without colour codes, and
+no spinner is drawn, so logs stay readable.
 
 ## Where things are kept
 
