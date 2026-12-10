@@ -2,7 +2,7 @@ use anyhow::Result;
 use clap::Subcommand;
 use scaletta_core::{Item, Show, TimeRange, parse_market};
 
-use crate::session;
+use crate::{session, ui};
 
 #[derive(Debug, Subcommand)]
 pub enum SpotifyCommand {
@@ -73,6 +73,7 @@ pub fn run(command: SpotifyCommand) -> Result<()> {
     // `--market` wins over the configuration file.
     let market = |flag: Option<String>| flag.or_else(|| config.spotify.market.clone());
 
+    let waiting = ui::spinner("Asking Spotify...");
     let items: Vec<Item> = match command {
         SpotifyCommand::Episodes {
             show,
@@ -91,6 +92,7 @@ pub fn run(command: SpotifyCommand) -> Result<()> {
         } => {
             let market = market(flag);
             let shows = client.search_shows(&query, limit, market.as_deref())?;
+            waiting.finish_and_clear();
             // Shows are not playlist items, so they have their own listing.
             print!("{}", show_listing(&shows));
             return Ok(());
@@ -114,6 +116,7 @@ pub fn run(command: SpotifyCommand) -> Result<()> {
         }
     };
 
+    waiting.finish_and_clear();
     print!("{}", listing(&items));
     Ok(())
 }
@@ -132,10 +135,10 @@ pub fn show_listing(shows: &[Show]) -> String {
     let mut text = String::new();
     for (index, show) in shows.iter().enumerate() {
         text.push_str(&format!(
-            "{:>3}. {}\n     https://open.spotify.com/show/{}\n",
-            index + 1,
+            "{} {}\n     {}\n",
+            ui::dim(format!("{:>3}.", index + 1)),
             show.name,
-            show.id
+            ui::link(format!("https://open.spotify.com/show/{}", show.id))
         ));
     }
     text
@@ -147,7 +150,11 @@ fn listing(items: &[Item]) -> String {
     }
     let mut text = String::new();
     for (index, item) in items.iter().enumerate() {
-        text.push_str(&format!("{:>3}. {item}\n     {}\n", index + 1, item.uri()));
+        text.push_str(&format!(
+            "{} {item}\n     {}\n",
+            ui::dim(format!("{:>3}.", index + 1)),
+            ui::dim(item.uri())
+        ));
     }
     text
 }

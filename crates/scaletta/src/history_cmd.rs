@@ -3,7 +3,7 @@ use clap::{Args, Subcommand};
 use scaletta_core::{Error, RECENTLY_PLAYED_MAX, unix_now};
 use scaletta_history::{Period, Ranked, Store, StoredPlay, Summary};
 
-use crate::session;
+use crate::{session, ui};
 
 /// The file the listening history is kept in, inside scaletta's folder.
 pub const HISTORY_FILE: &str = "history.db";
@@ -103,19 +103,27 @@ fn sync() -> Result<()> {
         return Err(Error::NotLoggedIn.into());
     }
 
-    let plays = client.recently_played(RECENTLY_PLAYED_MAX)?;
+    let plays = ui::while_waiting("Fetching your recent plays from Spotify...", || {
+        client.recently_played(RECENTLY_PLAYED_MAX)
+    })?;
     let mut store = Store::open(&paths.file(HISTORY_FILE))?;
     let known_before = store.count()?;
     let added = store.record(&plays)?;
 
     println!(
-        "Recorded {added} new plays. The history now holds {}.",
-        store.count()?
+        "{}",
+        ui::success(&format!(
+            "Recorded {added} new plays. The history now holds {}.",
+            store.count()?
+        ))
     );
     if may_have_missed_plays(known_before, plays.len(), added) {
         println!(
-            "Note: every play Spotify returned was new, so earlier ones may have been \
-             missed. Spotify keeps only the last {RECENTLY_PLAYED_MAX}; sync more often."
+            "{}",
+            ui::note(&format!(
+                "every play Spotify returned was new, so earlier ones may have been \
+                 missed. Spotify keeps only the last {RECENTLY_PLAYED_MAX}; sync more often."
+            ))
         );
     }
     Ok(())

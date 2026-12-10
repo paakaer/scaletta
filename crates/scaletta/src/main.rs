@@ -14,6 +14,7 @@ mod rediscover_cmd;
 mod session;
 mod setup_cmd;
 mod spotify_cmd;
+mod ui;
 
 use std::process::ExitCode;
 
@@ -76,7 +77,7 @@ fn main() -> ExitCode {
     // `{:#}` prints the error followed by what caused it, on one line. An
     // expected failure such as "not logged in" should read as a sentence,
     // not as a crash with a stack trace.
-    eprintln!("Error: {error:#}");
+    eprintln!("{}", ui::error(&format!("{error:#}")));
     if cli.notify {
         // Skip the program's own name, which is the first argument.
         let command_line = notify_cmd::command_line(std::env::args().skip(1));

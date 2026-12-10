@@ -5,6 +5,8 @@ use clap::Subcommand;
 use scaletta_core::{Notifier, Paths, unix_now, write_atomic};
 use serde::{Deserialize, Serialize};
 
+use crate::ui;
+
 /// An alert with exactly the same text is not repeated for this long. A job
 /// that runs every hour and keeps failing the same way would otherwise send
 /// a message every hour, day and night.
@@ -30,13 +32,18 @@ pub fn run(command: NotifyCommand) -> Result<()> {
     match command {
         NotifyCommand::Test => {
             let notifier = notifier()?;
-            notifier.send(
-                "scaletta: test message",
-                "If you can read this, alerts from scaletta will reach you.",
-            )?;
+            ui::while_waiting("Sending a test message...", || {
+                notifier.send(
+                    "scaletta: test message",
+                    "If you can read this, alerts from scaletta will reach you.",
+                )
+            })?;
             println!(
-                "Sent a test message through {}.",
-                notifier.channels().join(" and ")
+                "{}",
+                ui::success(&format!(
+                    "Sent a test message through {}.",
+                    notifier.channels().join(" and ")
+                ))
             );
         }
     }
