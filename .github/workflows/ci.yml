@@ -1,11 +1,24 @@
-# Runs on every pull request and on every push to master: the same four
-# commands CLAUDE.md asks for before committing.
+# Runs on pull requests: the same four commands CLAUDE.md asks for before
+# committing.
+#
+# Kept small because Actions minutes are limited:
+# - It does not run again on master after a merge. The pull request already
+#   ran the same checks on the same code.
+# - A pull request that only changes documentation is not checked: nothing
+#   in it is compiled. If a branch rule ever requires this check, these
+#   pull requests would wait for it forever, so drop `paths-ignore` then.
+# - Compiled dependencies are kept between runs (see "Reuse earlier builds").
 name: CI
 
 on:
   pull_request:
-  push:
-    branches: [master]
+    paths-ignore:
+      - "**.md"
+      - LICENSE
+      - .gitignore
+      - config.example.toml
+  # "Run workflow" in the Actions tab, for checking master by hand.
+  workflow_dispatch:
 
 # The checks only read the code.
 permissions:
@@ -26,6 +39,13 @@ jobs:
 
       - name: Use the current stable Rust
         run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+
+      # Saves target/ and the downloaded crates after a successful run and
+      # restores them on the next one, so only scaletta's own crates are
+      # compiled again. The saved copy is replaced when Cargo.lock or the
+      # Rust version changes.
+      - name: Reuse earlier builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Formatting
         run: cargo fmt --all --check
