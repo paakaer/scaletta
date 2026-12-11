@@ -37,8 +37,22 @@ pub fn login(
     show_url(&url);
 
     let code = callback.wait_for_code(&state, timeout)?;
-    auth.exchange_code(&code, redirect_uri, unix_now())
+
+    // Keep answering for a moment while the code is traded for tokens: the
+    // browser may still ask for something after the login page (an icon, a
+    // second try at the page). Over an ssh tunnel (`ssh -L`), a request that
+    // finds nobody listening makes ssh print "channel 3: open failed:
+    // connect failed: Connection refused" into the middle of the next
+    // question. `thread::scope` joins the helper before returning, so the
+    // port is free again once this function is done.
+    std::thread::scope(|scope| {
+        scope.spawn(|| callback.linger(AFTERGLOW));
+        auth.exchange_code(&code, redirect_uri, unix_now())
+    })
 }
+
+/// How long the local address keeps answering after the login arrived.
+const AFTERGLOW: Duration = Duration::from_secs(1);
 
 /// A random value sent along with the login and expected back unchanged. It
 /// proves that the answer belongs to the login this program started.
@@ -124,7 +138,9 @@ impl Callback {
     /// favicon request, a page left open from an earlier attempt), in which
     /// case the caller keeps waiting.
     fn handle(&self, stream: &TcpStream, state: &str) -> Option<Result<String>> {
-        let target = read_request_target(stream).ok().flatten()?;
+        let target = read_request_target(stream, Duration::from_secs(5))
+            .ok()
+            .flatten()?;
         // The target is only a path and query; give it a host so it parses.
         let url = Url::parse(&format!("http://localhost{target}")).ok()?;
         let parameter = |name: &str| {
@@ -166,15 +182,46 @@ impl Callback {
         }
         Some(outcome)
     }
+
+    /// Answers whatever else the browser asks for during `how_long`, after
+    /// the login is done. The login page itself is answered as a success
+    /// again (a reload must not look like a failure); everything else gets a
+    /// 404. Nothing here can change the outcome of the login.
+    fn linger(&self, how_long: Duration) {
+        let deadline = Instant::now() + how_long;
+        while Instant::now() < deadline {
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    // A short read timeout: a browser may open a connection
+                    // and send nothing, and that must not hold up the login.
+                    let target = read_request_target(&stream, Duration::from_millis(500));
+                    let path = target
+                        .ok()
+                        .flatten()
+                        .and_then(|target| Url::parse(&format!("http://localhost{target}")).ok())
+                        .map(|url| url.path().to_string());
+                    if path.as_deref() == Some(self.path.as_str()) {
+                        respond(&stream, "200 OK", "Logged in. You can close this page.");
+                    } else {
+                        respond(&stream, "404 Not Found", "Nothing here.");
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    sleep(Duration::from_millis(20));
+                }
+                Err(_) => return,
+            }
+        }
+    }
 }
 
 /// Reads an HTTP request and returns what it asks for, for example
 /// `/callback?code=abc&state=xyz`. Returns `None` if it is not a GET request.
-fn read_request_target(stream: &TcpStream) -> std::io::Result<Option<String>> {
+fn read_request_target(stream: &TcpStream, timeout: Duration) -> std::io::Result<Option<String>> {
     // On some systems a connection accepted from a non-blocking listener is
     // non-blocking too; reading is simpler with a plain timeout.
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_read_timeout(Some(timeout))?;
     // `take` caps how much a misbehaving client can make us read.
     let mut reader = BufReader::new(stream).take(16 * 1024);
 
@@ -203,7 +250,8 @@ fn read_request_target(stream: &TcpStream) -> std::io::Result<Option<String>> {
 /// something taken from the request, because it is not escaped.
 fn respond(mut stream: &TcpStream, status: &str, message: &'static str) {
     let body = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>scaletta</title></head>\
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>scaletta</title>\
+         <link rel=\"icon\" href=\"data:,\"></head>\
          <body style=\"font-family: sans-serif; margin: 3em\"><h1>scaletta</h1>\
          <p>{message}</p></body></html>"
     );
@@ -366,5 +414,39 @@ mod tests {
         assert_eq!(token.refresh_token, "R");
         assert_eq!(token.scopes, ["user-top-read"]);
         assert!(visit.unwrap().join().unwrap().starts_with("HTTP/1.1 200"));
+    }
+
+    /// After the login, the address still answers for a moment, so a late
+    /// request (an icon, a reload) through an ssh tunnel finds someone there.
+    #[test]
+    fn keeps_answering_briefly_after_the_login() {
+        let port = free_port();
+        let callback = Callback::bind(&redirect_uri(port)).unwrap();
+        callback.listener.set_nonblocking(true).unwrap();
+        let visits = thread::spawn(move || {
+            [
+                browser(port, "/favicon.ico"),
+                browser(port, "/callback?code=the-code&state=s1"),
+            ]
+        });
+
+        callback.linger(Duration::from_millis(500));
+        let [favicon, reload] = visits.join().unwrap();
+        assert!(favicon.starts_with("HTTP/1.1 404"), "{favicon}");
+        assert!(reload.starts_with("HTTP/1.1 200"), "{reload}");
+        assert!(reload.contains("Logged in"), "{reload}");
+    }
+
+    #[test]
+    fn pages_tell_the_browser_not_to_fetch_an_icon() {
+        let port = free_port();
+        let callback = Callback::bind(&redirect_uri(port)).unwrap();
+        let visit = thread::spawn(move || browser(port, "/callback?code=c&state=s1"));
+        callback.wait_for_code("s1", WAIT).unwrap();
+        let answer = visit.join().unwrap();
+        assert!(
+            answer.contains(r#"<link rel="icon" href="data:,">"#),
+            "{answer}"
+        );
     }
 }
