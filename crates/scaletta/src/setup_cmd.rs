@@ -36,6 +36,9 @@ pub struct Answers {
 pub struct DailyDriveAnswers {
     pub playlist: String,
     pub podcasts: Vec<PodcastAnswer>,
+    /// Minutes of podcasts per drive taken in turns from the ones the user
+    /// follows, or `None` when they pick their podcasts themselves.
+    pub rotation_minutes: Option<u32>,
     pub songs: usize,
     pub top_tracks: bool,
     pub genres: Vec<String>,
@@ -304,7 +307,7 @@ fn ask_daily_drive(
     }
 
     let playlist = ask_playlist(prompter, backend, spotify, logged_in)?;
-    let podcasts = ask_podcasts(prompter, backend, spotify, logged_in)?;
+    let (podcasts, rotation_minutes) = ask_podcasts(prompter, backend, spotify, logged_in)?;
 
     prompter.say("");
     let songs = ask_until_or(prompter, "How many songs", "19", |text| {
@@ -327,7 +330,7 @@ fn ask_daily_drive(
     }
 
     let has_music = songs > 0 && (top_tracks || !genres.is_empty());
-    if podcasts.is_empty() && !has_music {
+    if podcasts.is_empty() && rotation_minutes.is_none() && !has_music {
         prompter.say(
             "That leaves nothing to put in the playlist, so Daily Drive is left out.\n\
              Run `scaletta setup` again to set it up.",
@@ -351,6 +354,7 @@ fn ask_daily_drive(
     Ok(Some(DailyDriveAnswers {
         playlist,
         podcasts,
+        rotation_minutes,
         songs: if has_music { songs } else { 0 },
         top_tracks,
         genres,
@@ -411,7 +415,7 @@ fn ask_podcasts(
     backend: &mut dyn Backend,
     spotify: &SpotifyConfig,
     logged_in: bool,
-) -> Result<Vec<PodcastAnswer>> {
+) -> Result<(Vec<PodcastAnswer>, Option<u32>)> {
     prompter.say("");
     let mut podcasts: Vec<PodcastAnswer> = Vec::new();
 
@@ -423,7 +427,8 @@ fn ask_podcasts(
     };
     // `None` is "there was no list", which is not the same as picking nothing.
     let listed = picked.is_some();
-    for show in picked.unwrap_or_default() {
+    let (shows, rotation_minutes) = picked.unwrap_or_default();
+    for show in shows {
         add_podcast(prompter, &mut podcasts, show, logged_in)?;
     }
 
@@ -435,7 +440,7 @@ fn ask_podcasts(
     loop {
         let typed = prompter.ask("Podcast (Enter when you have added them all)")?;
         if typed.is_empty() {
-            return Ok(podcasts);
+            return Ok((podcasts, rotation_minutes));
         }
 
         let Some(show) = find_show(prompter, backend, spotify, &typed)? else {
@@ -445,8 +450,9 @@ fn ask_podcasts(
     }
 }
 
-/// Shows the podcasts the user follows on Spotify and returns the ones they
-/// pick, in the order picked.
+/// Asks whether the podcasts the user follows should take turns (the
+/// rotation), then shows them and returns the ones the user picks for every
+/// drive, in the order picked, with the rotation's minutes if it was chosen.
 ///
 /// `None` means there was no list to pick from: the user follows none, or
 /// Spotify could not be asked. Either is said, and setup goes on by name.
@@ -454,7 +460,7 @@ fn pick_followed(
     prompter: &mut dyn Prompter,
     backend: &mut dyn Backend,
     spotify: &SpotifyConfig,
-) -> Result<Option<Vec<Show>>> {
+) -> Result<Option<(Vec<Show>, Option<u32>)>> {
     prompter.busy("Looking up the podcasts you follow...");
     let followed = match backend.followed_shows(spotify) {
         Ok(followed) => followed,
@@ -471,15 +477,49 @@ fn pick_followed(
         return Ok(None);
     }
 
+    prompter.say(&format!(
+        "Now your podcasts. You follow {} on Spotify.",
+        followed.len()
+    ));
+    let rotate = prompter.choose(
+        "How should they go in?",
+        &[
+            "Take turns, more often the ones I listen to most",
+            "Every one I pick, every day",
+        ],
+        0,
+    )? == 0;
+    let rotation_minutes = if rotate {
+        Some(ask_until_or(
+            prompter,
+            "Minutes of podcasts per drive",
+            "60",
+            |text| match text.parse::<u32>() {
+                Ok(minutes) if (5..=600).contains(&minutes) => Ok(minutes),
+                _ => Err("Please type a number of minutes from 5 to 600.".to_string()),
+            },
+        )?)
+    } else {
+        None
+    };
+
     let names: Vec<&str> = followed.iter().map(|show| show.name.as_str()).collect();
-    prompter.say("Now your podcasts. These are the ones you follow on Spotify.");
-    let chosen = prompter.choose_many("Which should go in?", &names)?;
-    Ok(Some(
-        chosen
-            .into_iter()
-            .filter_map(|position| followed.get(position).cloned())
-            .collect(),
-    ))
+    let question = if rotate {
+        prompter.say(
+            "The ones you pick now are in every drive, on top of those minutes; the\n\
+             others take turns. A daily news show is a good pick. Enter for none.",
+        );
+        "Which should be in every drive?"
+    } else {
+        prompter.say("These are the ones you follow on Spotify.");
+        "Which should go in?"
+    };
+    let chosen = prompter.choose_many(question, &names)?;
+    let shows = chosen
+        .into_iter()
+        .filter_map(|position| followed.get(position).cloned())
+        .collect();
+    Ok(Some((shows, rotation_minutes)))
 }
 
 /// Asks the questions that go with one podcast and puts it on the list. A
@@ -719,6 +759,15 @@ pub fn render(answers: &Answers, now_secs: u64) -> String {
         if !daily.genres.is_empty() {
             let genres: Vec<String> = daily.genres.iter().map(|genre| quote(genre)).collect();
             text.push_str(&format!("genres = [{}]\n", genres.join(", ")));
+        }
+
+        if let Some(minutes) = daily.rotation_minutes {
+            text.push_str("\n[dailydrive.rotation]\n");
+            text.push_str(
+                "# The podcasts you follow take turns, more often the ones you hear most.\n\
+                 # Minutes of them per drive, on top of the shows listed above.\n",
+            );
+            text.push_str(&format!("minutes = {minutes}\n"));
         }
     }
 
@@ -1230,6 +1279,7 @@ mod tests {
             show(HISTORY, "History Hour"),
         ]);
         let picking = [
+            "2",    // every one picked, every day
             "3, 1", // History Hour, then NPR News Now
             "",     // History Hour: not pinned
             "",     // its newest episode
@@ -1269,10 +1319,55 @@ mod tests {
     }
 
     #[test]
+    fn followed_podcasts_can_take_turns_with_some_in_every_drive() {
+        let mut backend = following(vec![
+            show(NEWS, "NPR News Now"),
+            show(TALK, "Freakonomics Radio"),
+            show(HISTORY, "History Hour"),
+        ]);
+        let picking = [
+            "",    // take turns, the suggested answer
+            "abc", // not a number of minutes
+            "45",  // minutes per drive
+            "1",   // NPR News Now in every drive
+            "y",   // always first
+            "",    // its newest episode
+            "",    // done with podcasts
+        ];
+        let answers = then(&LOGGED_IN_TO_PODCASTS, &then(&picking, &AFTER_PODCASTS));
+        let (result, prompter) = talk(&mut backend, &answers);
+        let daily = result.unwrap().daily_drive.unwrap();
+
+        assert_eq!(daily.rotation_minutes, Some(45));
+        assert_eq!(daily.podcasts.len(), 1);
+        assert!(daily.podcasts[0].pinned);
+        let shown = prompter.shown();
+        assert!(shown.contains("You follow 3 on Spotify."));
+        assert!(shown.contains("Please type a number of minutes from 5 to 600."));
+        assert!(shown.contains("Which should be in every drive?"));
+    }
+
+    #[test]
+    fn taking_turns_with_no_music_still_makes_a_daily_drive() {
+        let mut backend = following(vec![show(NEWS, "NPR News Now")]);
+        // Take turns, 60 minutes, nothing pinned, no more; 0 songs, the
+        // default pattern, no alerts.
+        let picking = ["", "", "", "", "0", "", "n"];
+        let answers = then(&LOGGED_IN_TO_PODCASTS, &picking);
+        let (result, _) = talk(&mut backend, &answers);
+        let daily = result.unwrap().daily_drive.unwrap();
+
+        assert!(daily.podcasts.is_empty());
+        assert_eq!(daily.rotation_minutes, Some(60));
+        assert_eq!(daily.songs, 0);
+    }
+
+    #[test]
     fn picking_none_of_the_followed_podcasts_leaves_adding_by_link() {
         let mut backend = following(vec![show(NEWS, "NPR News Now")]);
         let link = format!("https://open.spotify.com/show/{TALK}");
         let picking = [
+            "2",           // every one picked, every day
             "",            // none of the followed ones
             link.as_str(), // another one, pasted
             "",            // not pinned
@@ -1296,7 +1391,7 @@ mod tests {
     fn a_wrong_number_among_the_followed_podcasts_is_asked_again() {
         let mut backend = following(vec![show(NEWS, "NPR News Now"), show(HISTORY, "History")]);
         // 3 is not on the list; "all" then takes both, with two questions each.
-        let picking = ["1, 3", "all", "", "", "", "", ""];
+        let picking = ["2", "1, 3", "all", "", "", "", "", ""];
         let answers = then(&LOGGED_IN_TO_PODCASTS, &then(&picking, &AFTER_PODCASTS));
         let (result, prompter) = talk(&mut backend, &answers);
         let daily = result.unwrap().daily_drive.unwrap();
@@ -1485,6 +1580,7 @@ mod tests {
                         mode: EpisodeMode::OldestUnplayed,
                     },
                 ],
+                rotation_minutes: Some(45),
                 songs: 12,
                 top_tracks: true,
                 genres: vec!["indie pop".to_string(), "r&b \"soul\"".to_string()],
@@ -1519,6 +1615,7 @@ mod tests {
         assert_eq!(daily.songs, 12);
         assert_eq!(daily.music.top_tracks, 30);
         assert_eq!(daily.music.genres, ["indie pop", "r&b \"soul\""]);
+        assert_eq!(daily.rotation.map(|rotation| rotation.minutes), Some(45));
         assert_eq!(daily.podcasts.len(), 2);
         assert_eq!(daily.podcasts[0].name.as_deref(), Some("NPR News Now"));
         assert!(daily.podcasts[0].pinned);

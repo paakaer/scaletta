@@ -381,7 +381,10 @@ fn gather_music(
     let mut pools = Pools::default();
 
     if top_weight > 0 {
-        pools.top_tracks = source.top_tracks(music.top_tracks_range, music.top_tracks)?;
+        // `top_tracks` is how many to choose from, but never fewer than the
+        // songs asked for: a pool of 30 cannot fill a playlist of 50.
+        let pool = music.top_tracks.max(settings.songs);
+        pools.top_tracks = source.top_tracks(music.top_tracks_range, pool)?;
     }
     if playlist_weight > 0 {
         for playlist in &music.playlists {
@@ -1019,6 +1022,19 @@ mod tests {
             "pattern = \"PM\"\n[[podcasts]]\nshow = \"{OTHER_SHOW}\"\nname = \"Talk\"\n\
              [[podcasts]]\nshow = \"{SHOW}\"\nname = \"News\"\npinned = true"
         )
+    }
+
+    #[test]
+    fn top_tracks_are_never_fewer_than_the_songs_asked_for() {
+        let mut spotify = FakeSpotify {
+            top_tracks_available: 100,
+            ..FakeSpotify::default()
+        };
+        let result = run(&mut spotify, "songs = 50").unwrap();
+
+        assert_eq!(result.track_count(), 50);
+        assert!(spotify.calls.contains(&"top short 50".to_string()));
+        assert!(result.notes.is_empty(), "{:?}", result.notes);
     }
 
     #[test]
