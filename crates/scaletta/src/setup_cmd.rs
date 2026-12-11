@@ -428,8 +428,22 @@ fn ask_podcasts(
     // `None` is "there was no list", which is not the same as picking nothing.
     let listed = picked.is_some();
     let (shows, rotation_minutes) = picked.unwrap_or_default();
-    for show in shows {
-        add_podcast(prompter, &mut podcasts, show, logged_in)?;
+    // One question for the whole list, not two for each show: someone who
+    // follows thirty podcasts should not have to answer sixty questions.
+    if !shows.is_empty() {
+        let names: Vec<&str> = shows.iter().map(|show| show.name.as_str()).collect();
+        let first = prompter.choose_many(
+            "Which of them should play first, before everything else? (Enter for none)",
+            &names,
+        )?;
+        for (position, show) in shows.into_iter().enumerate() {
+            prompter.success(&format!("Added {}.", show.name));
+            podcasts.push(PodcastAnswer {
+                show,
+                pinned: first.contains(&position),
+                mode: EpisodeMode::Newest,
+            });
+        }
     }
 
     prompter.say(if listed {
@@ -1281,10 +1295,7 @@ mod tests {
         let picking = [
             "2",    // every one picked, every day
             "3, 1", // History Hour, then NPR News Now
-            "",     // History Hour: not pinned
-            "",     // its newest episode
-            "y",    // NPR News Now: always first
-            "2",    // the oldest unfinished
+            "2",    // of those two, NPR News Now plays first
             "news", // one more, by name
             "1",    // NPR News Now again: refused
             "",     // done with podcasts
@@ -1305,11 +1316,14 @@ mod tests {
                 PodcastAnswer {
                     show: show(NEWS, "NPR News Now"),
                     pinned: true,
-                    mode: EpisodeMode::OldestUnplayed,
+                    mode: EpisodeMode::Newest,
                 },
             ]
         );
         let shown = prompter.shown();
+        // One question for the list, none for each show.
+        assert_eq!(shown.matches("Which of them should play first").count(), 1);
+        assert!(!shown.contains("Always play History Hour first"));
         assert!(shown.contains("These are the ones you follow on Spotify."));
         assert!(shown.contains("  2. Freakonomics \"Radio\""));
         assert!(shown.contains("To add a podcast that is not on that list"));
@@ -1330,8 +1344,7 @@ mod tests {
             "abc", // not a number of minutes
             "45",  // minutes per drive
             "1",   // NPR News Now in every drive
-            "y",   // always first
-            "",    // its newest episode
+            "1",   // and first
             "",    // done with podcasts
         ];
         let answers = then(&LOGGED_IN_TO_PODCASTS, &then(&picking, &AFTER_PODCASTS));
@@ -1390,8 +1403,8 @@ mod tests {
     #[test]
     fn a_wrong_number_among_the_followed_podcasts_is_asked_again() {
         let mut backend = following(vec![show(NEWS, "NPR News Now"), show(HISTORY, "History")]);
-        // 3 is not on the list; "all" then takes both, with two questions each.
-        let picking = ["2", "1, 3", "all", "", "", "", "", ""];
+        // 3 is not on the list; "all" then takes both; none plays first.
+        let picking = ["2", "1, 3", "all", "", ""];
         let answers = then(&LOGGED_IN_TO_PODCASTS, &then(&picking, &AFTER_PODCASTS));
         let (result, prompter) = talk(&mut backend, &answers);
         let daily = result.unwrap().daily_drive.unwrap();

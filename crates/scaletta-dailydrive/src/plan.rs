@@ -131,16 +131,43 @@ pub fn plan(
 
     let tracks = gather_music(source, settings, market, rng, &mut notes)?;
 
+    let pinned_count = pinned.len();
     let items = mix(pinned, episodes, tracks, &settings.pattern);
     if items.is_empty() {
         return Err(Error::Empty);
     }
+    explain_layout(&items, pinned_count, &mut notes);
     Ok(Plan {
         items,
         notes,
         rotation,
         rotation_report,
     })
+}
+
+/// Says why a playlist may not look like its pattern: several pinned
+/// episodes stand before the pattern starts, and once the songs run out the
+/// remaining episodes follow one another.
+fn explain_layout(items: &[Item], pinned: usize, notes: &mut Vec<String>) {
+    if pinned > 1 {
+        notes.push(format!(
+            "{pinned} shows are pinned, so {pinned} episodes come first, before the pattern \
+             starts. Set `pinned = false` on the ones that need not."
+        ));
+    }
+    let has_songs = items.iter().any(|item| matches!(item, Item::Track(_)));
+    let trailing = items
+        .iter()
+        .rev()
+        .take_while(|item| matches!(item, Item::Episode(_)))
+        .count();
+    if has_songs && trailing > 1 {
+        notes.push(format!(
+            "The songs ran out before the episodes, so the last {trailing} episodes play one \
+             after another. Ask for more songs, list fewer shows, or let the podcasts you \
+             follow take turns with [dailydrive.rotation]."
+        ));
+    }
 }
 
 /// The IDs of the shows the settings list one by one, alternates included.
@@ -1022,6 +1049,35 @@ mod tests {
             "pattern = \"PM\"\n[[podcasts]]\nshow = \"{OTHER_SHOW}\"\nname = \"Talk\"\n\
              [[podcasts]]\nshow = \"{SHOW}\"\nname = \"News\"\npinned = true"
         )
+    }
+
+    #[test]
+    fn says_why_the_playlist_does_not_look_like_its_pattern() {
+        let mut spotify = FakeSpotify {
+            top_tracks_available: 2,
+            ..FakeSpotify::default()
+        };
+        let shows: String = [SHOW, OTHER_SHOW, THIRD_SHOW]
+            .iter()
+            .map(|show| format!("[[podcasts]]\nshow = \"{show}\"\nname = \"{show}\"\n"))
+            .collect();
+        let pinned = format!(
+            "[[podcasts]]\nshow = \"{SHOW}\"\nname = \"A\"\npinned = true\n\
+             [[podcasts]]\nshow = \"{OTHER_SHOW}\"\nname = \"B\"\npinned = true\n"
+        );
+        // Two pinned, then P M M (songs gone), then the rest back to back.
+        let result = run(
+            &mut spotify,
+            &format!("songs = 2\npattern = \"PMM\"\n{pinned}{shows}"),
+        )
+        .unwrap();
+
+        let notes = result.notes.join("\n");
+        assert!(notes.contains("2 shows are pinned"), "{notes}");
+        assert!(
+            notes.contains("the last 2 episodes play one after another"),
+            "{notes}"
+        );
     }
 
     #[test]
