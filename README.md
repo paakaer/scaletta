@@ -243,6 +243,19 @@ Check how long is left with:
 scaletta auth status
 ```
 
+Between those logins nothing needs doing: scaletta renews its access to Spotify by
+itself every hour, scheduled runs and updates included.
+
+**Permissions.** Spotify shows you every permission an app asks for, and an app cannot
+add one to a login later: only a new browser login can. So the login asks up front for
+everything a likely future feature could use (for example starting playback on a
+speaker, or following a podcast the rotation found), not only for what today's features
+use. Updates then do not need a new login. If yours is older than that list,
+`scaletta auth status` says so; a login lacking a permission still works, and a feature
+that needs it is left out with a note saying which permission and what to run.
+`scaletta update` tells you right after installing when the new version would like a
+new login.
+
 ### 4. Look around
 
 These commands only read. A show or playlist can be given as its ID, its share link or
@@ -504,8 +517,8 @@ lost, and scaletta tells you when that may have happened.
 What you played before the first sync cannot be recovered, so the sooner it starts
 running the better.
 
-If you logged in before this feature existed, the login lacks the permission it needs.
-`scaletta auth status` says so; run `scaletta auth login` again.
+If you logged in before this feature existed, the login may lack the permission it
+needs. `scaletta auth status` says so; run `scaletta auth login` again.
 
 ### Look at it
 
@@ -706,7 +719,8 @@ scaletta notify test
 - **A failed command**, when it was started with `--notify`. The option can go before
   or after the command: `scaletta --notify dailydrive run`.
 - **A login about to expire**: `scaletta --notify auth status --fail-within 7` fails,
-  and so alerts, when the login is missing, has expired, or expires within 7 days.
+  and so alerts, when the login is missing, has expired, expires within 7 days, or
+  lacks a permission a feature uses (Daily Drive then runs without that part).
 
 The same alert is not repeated for 12 hours, so an hourly job that keeps failing does
 not message you every hour. A different error is sent at once.

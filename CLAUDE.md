@@ -97,6 +97,12 @@ user login.
   is covered by tests against the fake.
 - `scaletta dailydrive run --dry-run` works live without a user when the settings use
   `top_tracks = 0` and take music from a public playlist or from genres.
+- The login asks for `SCOPES` (in `auth.rs`), which is deliberately more than the
+  features use (`USED_SCOPES`), so that a new feature does not make every user log in
+  again. A feature that starts using a scope adds it to `USED_SCOPES`. If it needs one
+  that is not in `SCOPES` at all, adding it means a new login for everyone: say so in the
+  pull request. Either way, check `has_permission` first and leave the part out with a
+  note when it is missing, rather than failing the run.
 - A command that changes something on Spotify must have a `--dry-run`, and must stop
   without writing when any lookup fails.
 - Alerts (`[notify]`, `scaletta_core::Notifier`) go to ntfy and Telegram, which are not

@@ -2,6 +2,7 @@
 
 use std::io::{self, IsTerminal};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -88,7 +89,30 @@ pub fn run(args: UpdateArgs) -> Result<()> {
             latest.version
         ))
     );
+    login_advice(&program);
     Ok(())
+}
+
+/// Asks the version just installed whether the saved login has every
+/// permission it uses, and passes on what it says. Only the new version
+/// knows its permissions, so it is run rather than this one asked.
+///
+/// Spotify shows a person every new permission to approve, so a login
+/// cannot gain one by itself; the most scaletta can do is say so now,
+/// instead of at the next scheduled run. Any failure is silent: the update
+/// itself has worked.
+fn login_advice(program: &Path) {
+    let Ok(output) = Command::new(program)
+        .args(["auth", "status", "--permissions-only"])
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return;
+    };
+    let advice = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() && !advice.trim().is_empty() {
+        println!("{}", ui::note(advice.trim()));
+    }
 }
 
 /// A program built from the source is updated from the source. Replacing it

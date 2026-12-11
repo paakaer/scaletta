@@ -25,6 +25,14 @@ pub trait Source {
     /// allows it, Spotify reports every episode as unfinished.
     fn knows_finished_episodes(&self) -> bool;
 
+    /// Whether the login includes the permission `scope` (such as
+    /// `user-library-read`). Daily Drive checks before a lookup it can do
+    /// without, and leaves that part out with a note instead of failing.
+    /// Stand-ins in tests have every permission unless they say otherwise.
+    fn has_permission(&self, _scope: &str) -> bool {
+        true
+    }
+
     /// One episode, with how far the user got in it.
     fn episode(&mut self, episode: &str, market: Option<&str>) -> Result<Episode>;
 
@@ -89,6 +97,10 @@ impl Source for SpotifyClient {
 
     fn knows_finished_episodes(&self) -> bool {
         SpotifyClient::knows_finished_episodes(self)
+    }
+
+    fn has_permission(&self, scope: &str) -> bool {
+        SpotifyClient::has_permission(self, scope)
     }
 
     fn episode(&mut self, episode: &str, market: Option<&str>) -> Result<Episode> {

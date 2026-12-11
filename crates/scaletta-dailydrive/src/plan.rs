@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use fastrand::Rng;
 use scaletta_core::{
-    EPISODES_LIMIT_MAX, Episode, Item, SEARCH_LIMIT_MAX, Show, Track, format_utc, spotify_id,
+    EPISODES_LIMIT_MAX, Episode, Item, SCOPE_RECENTLY_PLAYED, SEARCH_LIMIT_MAX, Show, Track,
+    format_utc, spotify_id,
 };
 
 use crate::config::{DailyDriveConfig, EpisodeMode, PodcastConfig};
@@ -92,6 +93,10 @@ impl Plan {
 }
 
 /// What a podcast refresh found.
+///
+/// Clippy suggests boxing the large `Plan` so the enum takes less room, which
+/// matters for values stored by the thousand. One of these is made per run.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Refresh {
     /// The shows have nothing newer than what the playlist already holds.
@@ -122,10 +127,21 @@ pub fn plan(
     let mut uses = previous.map(|state| state.uses.clone()).unwrap_or_default();
     let mut length_factor = previous.map_or(1.0, |state| state.length_factor);
     let mut length_report = Vec::new();
-    if let Some(previous) = previous
+    let measurable = previous.is_some_and(|state| !state.item_uris.is_empty())
         && settings.adapt_length
-        && source.knows_finished_episodes()
-        && !previous.item_uris.is_empty()
+        && source.knows_finished_episodes();
+    // Songs played are read from recently played. Without that permission
+    // the length stays as it was, which is better than no drive at all.
+    let can_measure = source.has_permission(SCOPE_RECENTLY_PLAYED);
+    if measurable && !can_measure {
+        notes.push(missing_permission(
+            SCOPE_RECENTLY_PLAYED,
+            "the drive keeps its length instead of following how far you got",
+        ));
+    }
+    if let Some(previous) = previous
+        && measurable
+        && can_measure
     {
         let playlist_uri = format!(
             "spotify:playlist:{}",
@@ -209,6 +225,15 @@ pub fn plan(
         length_factor,
         length_report,
     })
+}
+
+/// The note for a part of the drive left out because the login lacks the
+/// permission `scope`. `consequence` says what happens instead.
+pub(crate) fn missing_permission(scope: &str, consequence: &str) -> String {
+    format!(
+        "Your Spotify login does not include the permission `{scope}`, so {consequence}. \
+         Run `scaletta auth login` once to grant it."
+    )
 }
 
 /// Says why a playlist may not look like its pattern: several pinned
@@ -553,6 +578,8 @@ mod tests {
         hidden_newest: bool,
         /// Episodes the user got 10 minutes into, read one by one.
         started: Vec<&'static str>,
+        /// Permissions the login lacks, such as `user-read-recently-played`.
+        lacking: Vec<&'static str>,
     }
 
     const EPISODES_PER_SHOW: usize = 120;
@@ -682,6 +709,33 @@ mod tests {
     }
 
     #[test]
+    fn a_login_without_recently_played_keeps_the_length_and_says_why() {
+        let mut spotify = FakeSpotify {
+            top_tracks_available: 100,
+            lacking: vec![SCOPE_RECENTLY_PLAYED],
+            ..listener(&[])
+        };
+        let mut previous = yesterday();
+        previous.length_factor = 1.5;
+        let settings = parse(&format!("playlist = \"{PLAYLIST}\"\nsongs = 10")).unwrap();
+        let result = plan(
+            &mut spotify,
+            &settings,
+            None,
+            &mut Rng::with_seed(1),
+            Some(&previous),
+            NOW,
+        )
+        .unwrap();
+        assert!(!spotify.calls.contains(&"recently played".to_string()));
+        assert_eq!(result.track_count(), 15);
+        assert_eq!(result.uses, previous.uses);
+        let notes = result.notes.join("\n");
+        assert!(notes.contains("`user-read-recently-played`"), "{notes}");
+        assert!(notes.contains("scaletta auth login"), "{notes}");
+    }
+
+    #[test]
     fn the_test_clock_is_on_the_day_it_says() {
         assert_eq!(TODAY, scaletta_core::days_from_civil(2026, 12, 10));
         assert_eq!(NOW / 86_400, 20_797);
@@ -763,6 +817,10 @@ mod tests {
 
         fn knows_finished_episodes(&self) -> bool {
             self.knows_finished
+        }
+
+        fn has_permission(&self, scope: &str) -> bool {
+            !self.lacking.contains(&scope)
         }
 
         fn episode(&mut self, uri: &str, _: Option<&str>) -> scaletta_core::Result<Episode> {

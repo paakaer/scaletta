@@ -21,11 +21,12 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use scaletta_core::{Episode, SEARCH_LIMIT_MAX, Show, spotify_id};
+use scaletta_core::{Episode, SCOPE_LIBRARY, SEARCH_LIMIT_MAX, Show, spotify_id};
 use serde::{Deserialize, Serialize};
 
 use crate::config::RotationConfig;
 use crate::error::{Error, Result};
+use crate::plan::missing_permission;
 use crate::source::{Source, newest_episodes};
 
 /// How many of a show's newest episodes are looked at.
@@ -67,6 +68,10 @@ pub struct RotationState {
     /// The day the shows were last ranked into tiers.
     #[serde(default)]
     pub ranked_day: Option<i64>,
+    /// The IDs of the shows the user followed at the last full run. Used in
+    /// place of asking Spotify when the login cannot read them.
+    #[serde(default)]
+    pub followed: Vec<String>,
 }
 
 /// What the rotation remembers about one show.
@@ -310,8 +315,22 @@ pub fn rotate(
         excluded.insert(spotify_id(show, "show")?);
     }
 
-    let followed = source.followed_shows()?;
-    let followed_ids: HashSet<String> = followed.iter().map(|show| show.id.clone()).collect();
+    // The followed shows need the library permission. A login from before
+    // it was asked for still rotates the shows the rotation already knows,
+    // so the drive keeps its podcasts until the user logs in again.
+    let mut permission_note = None;
+    let followed = if source.has_permission(SCOPE_LIBRARY) {
+        source.followed_shows()?
+    } else {
+        permission_note = Some(missing_permission(
+            SCOPE_LIBRARY,
+            "newly followed podcasts are not seen; the rotation keeps to the shows it already knows",
+        ));
+        known_shows(&previous)
+    };
+    // In Spotify's order, which decides between equally ranked shows.
+    let followed_order: Vec<String> = followed.iter().map(|show| show.id.clone()).collect();
+    let followed_ids: HashSet<String> = followed_order.iter().cloned().collect();
     let mut shows: Vec<Show> = followed
         .into_iter()
         .filter(|show| !excluded.contains(&show.id))
@@ -342,7 +361,7 @@ pub fn rotate(
     // Count skips only if the last drive was listened to at all. A day off
     // should not count against every show in it.
     let drive_was_used = looked.iter().any(|show| show.offer_played == Some(true));
-    let mut report = Vec::new();
+    let mut report: Vec<String> = permission_note.into_iter().collect();
     if !drive_was_used && looked.iter().any(|show| show.offer_played == Some(false)) {
         report.push(
             "None of the episodes in the last drive were played, so this run does not count \
@@ -494,12 +513,31 @@ pub fn rotate(
             shows: memories,
             discovered_days,
             ranked_day: Some(ranked_day),
+            followed: followed_order,
         },
         report,
     })
 }
 
 /// Updates what is known about a show from its recent episodes.
+/// The shows the user followed at the last full run, as the rotation
+/// remembers them, for when Spotify cannot be asked.
+fn known_shows(previous: &RotationState) -> Vec<Show> {
+    previous
+        .followed
+        .iter()
+        .map(|id| Show {
+            id: id.clone(),
+            name: previous
+                .shows
+                .get(id)
+                .map(|memory| memory.name.clone())
+                .unwrap_or_default(),
+            ..Show::default()
+        })
+        .collect()
+}
+
 fn look_at(show: Show, mut memory: ShowMemory, recent: &[Episode], today: i64) -> Looked {
     memory.name = show.name.clone();
 
@@ -729,6 +767,8 @@ mod tests {
         searches: BTreeMap<String, Vec<String>>,
         calls: Vec<String>,
         no_login: bool,
+        /// A login from before the library permission was asked for.
+        no_library: bool,
     }
 
     impl Fake {
@@ -766,6 +806,10 @@ mod tests {
             !self.no_login
         }
 
+        fn has_permission(&self, scope: &str) -> bool {
+            !(self.no_library && scope == SCOPE_LIBRARY)
+        }
+
         fn episode(&mut self, _: &str, _: Option<&str>) -> scaletta_core::Result<Episode> {
             unreachable!("the rotation reads whole shows")
         }
@@ -775,6 +819,10 @@ mod tests {
         }
 
         fn followed_shows(&mut self) -> scaletta_core::Result<Vec<Show>> {
+            assert!(
+                !self.no_library,
+                "asked for followed shows without the permission"
+            );
             self.calls.push("followed".to_string());
             Ok(self.followed.iter().map(|(show, _)| show.clone()).collect())
         }
@@ -874,6 +922,72 @@ mod tests {
                 .collect(),
             ..RotationState::default()
         }
+    }
+
+    #[test]
+    fn remembers_the_followed_shows_and_uses_them_when_the_login_cannot_read_them() {
+        let mut fake = Fake {
+            followed: vec![
+                (show("talk", "", "it"), episodes("talk", 1, 5, 15)),
+                (show("news", "", "it"), episodes("news", 1, 5, 15)),
+            ],
+            ..Fake::default()
+        };
+        let first = run(&mut fake, &settings(), None);
+        assert_eq!(first.state.followed, ["talk", "news"]);
+
+        // Same shows, but now the login lacks the library permission.
+        fake.no_library = true;
+        fake.calls.clear();
+        let second = rotate(
+            &mut fake,
+            &settings(),
+            &[],
+            Some(&first.state),
+            today() + 1,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(!fake.calls.contains(&"followed".to_string()));
+        assert_eq!(second.state.followed, ["talk", "news"]);
+        // The same choice as when Spotify is asked.
+        fake.no_library = false;
+        let asked = rotate(
+            &mut fake,
+            &settings(),
+            &[],
+            Some(&first.state),
+            today() + 1,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(!chosen(&asked).is_empty());
+        assert_eq!(chosen(&second), chosen(&asked));
+        assert_eq!(second.state.shows, asked.state.shows);
+        assert!(
+            second.report[0].contains("`user-library-read`")
+                && second.report[0].contains("scaletta auth login"),
+            "{:?}",
+            second.report
+        );
+    }
+
+    #[test]
+    fn without_the_library_permission_or_a_past_run_the_rotation_is_empty_but_works() {
+        let mut fake = Fake {
+            followed: vec![(show("talk", "", "it"), episodes("talk", 1, 5, 15))],
+            no_library: true,
+            ..Fake::default()
+        };
+        let rotation = run(&mut fake, &settings(), None);
+        assert!(chosen(&rotation).is_empty());
+        assert!(
+            rotation.report[0].contains("`user-library-read`"),
+            "{:?}",
+            rotation.report
+        );
     }
 
     #[test]
