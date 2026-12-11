@@ -321,6 +321,7 @@ mod tests {
             },
             album: Some("Album".to_string()),
             duration_ms: 180_000,
+            context_uri: None,
         }
     }
 

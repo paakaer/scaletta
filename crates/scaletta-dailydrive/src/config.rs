@@ -28,6 +28,11 @@ pub struct DailyDriveConfig {
     #[serde(default = "default_shuffle")]
     pub shuffle: bool,
 
+    /// Make the playlist longer or shorter from how far into it the user
+    /// got in the last drives. Needs a login; without one it is skipped.
+    #[serde(default = "default_adapt_length")]
+    pub adapt_length: bool,
+
     /// After each update, write a line into the playlist's description
     /// saying what it holds and when it was updated. This replaces whatever
     /// description the playlist had.
@@ -56,8 +61,7 @@ pub struct RotationConfig {
     /// `[[dailydrive.podcasts]]` come on top of it.
     pub minutes: u32,
 
-    /// Episodes longer than this go in only from shows the user listens to
-    /// regularly.
+    /// Episodes longer than this go in only from shows in tier A.
     pub long_episode_minutes: u32,
 
     /// Followed shows to leave out of the rotation: IDs, links or URIs.
@@ -69,6 +73,15 @@ pub struct RotationConfig {
     /// How many podcasts the user does not follow to try, per week. `0`
     /// turns the search for new podcasts off.
     pub discover_per_week: u32,
+
+    /// How many shows go in each tier, best listened to first: A, B, C...
+    /// The shows past them all make up one more tier at the end. Without
+    /// it, the tiers follow how many episodes the user gets through.
+    pub tiers: Option<Vec<usize>>,
+
+    /// How often each tier plays, in days, starting with A; one more than
+    /// `tiers`, for the shows past them all. Given together with `tiers`.
+    pub every_days: Option<Vec<i64>>,
 }
 
 impl Default for RotationConfig {
@@ -79,6 +92,8 @@ impl Default for RotationConfig {
             exclude: Vec::new(),
             topics: Vec::new(),
             discover_per_week: 2,
+            tiers: None,
+            every_days: None,
         }
     }
 }
@@ -210,6 +225,10 @@ fn default_describe() -> bool {
     true
 }
 
+fn default_adapt_length() -> bool {
+    true
+}
+
 fn default_scan_limit() -> u16 {
     50
 }
@@ -333,6 +352,33 @@ impl DailyDriveConfig {
                     "[dailydrive.rotation] `discover_per_week` can be at most 7".to_string(),
                 ));
             }
+            match (&rotation.tiers, &rotation.every_days) {
+                (None, None) => {}
+                (Some(tiers), Some(every_days)) => {
+                    if tiers.is_empty() || tiers.len() > 24 || tiers.contains(&0) {
+                        return Err(Error::Config(
+                            "[dailydrive.rotation] `tiers` needs from 1 to 24 sizes, each at \
+                             least 1"
+                                .to_string(),
+                        ));
+                    }
+                    if every_days.len() != tiers.len() + 1 || every_days.iter().any(|d| *d < 1) {
+                        return Err(Error::Config(format!(
+                            "[dailydrive.rotation] `every_days` needs {} numbers of days, at \
+                             least 1 each: one per tier in `tiers` and one for the shows past \
+                             them",
+                            tiers.len() + 1
+                        )));
+                    }
+                }
+                _ => {
+                    return Err(Error::Config(
+                        "[dailydrive.rotation] `tiers` and `every_days` go together: give \
+                         both, or neither to let the tiers follow your listening"
+                            .to_string(),
+                    ));
+                }
+            }
             if let Some(blank) = rotation.topics.iter().find(|topic| topic.trim().is_empty()) {
                 return Err(Error::Config(format!("{blank:?} is not a topic")));
             }
@@ -398,6 +444,8 @@ pub(crate) mod tests {
             exclude = ["{SHOW}"]
             topics = ["economia"]
             discover_per_week = 0
+            tiers = [3, 4]
+            every_days = [1, 3, 7]
             "#
         ))
         .unwrap();
@@ -407,6 +455,8 @@ pub(crate) mod tests {
         assert_eq!(rotation.exclude, [SHOW]);
         assert_eq!(rotation.topics, ["economia"]);
         assert_eq!(rotation.discover_per_week, 0);
+        assert_eq!(rotation.tiers, Some(vec![3, 4]));
+        assert_eq!(rotation.every_days, Some(vec![1, 3, 7]));
     }
 
     #[test]
@@ -418,6 +468,17 @@ pub(crate) mod tests {
             ("topics = [\" \"]", "not a topic"),
             ("exclude = [\"not a show\"]", "show"),
             ("speed = 2", "unknown field"),
+            ("tiers = []\nevery_days = [1]", "from 1 to 24 sizes"),
+            (
+                "tiers = [5, 0]\nevery_days = [1, 2, 3]",
+                "from 1 to 24 sizes",
+            ),
+            (
+                "tiers = [5, 7]\nevery_days = [1, 2]",
+                "needs 3 numbers of days",
+            ),
+            ("tiers = [5]\nevery_days = [1, 0]", "at least 1"),
+            ("tiers = [5, 7]", "go together"),
         ] {
             let error = parse(&format!("{base}{extra}")).unwrap_err().to_string();
             assert!(error.contains(expected), "{extra}: {error}");

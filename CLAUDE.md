@@ -161,6 +161,10 @@ relying on them, because Spotify changed its API several times in 2026.
   the app, so the rotation counts an episode as heard from 80% of its length too.
   Shows carry `publisher` and `languages`. Nothing in the API lists similar shows;
   the rotation's discovery is a search by publisher and topic.
+- Recently played (`/v1/me/player/recently-played`, last 50 tracks, no episodes)
+  gives each play's `context.uri`, such as `spotify:playlist:<id>`; Daily Drive uses
+  it to see how far into its playlist the user got. One episode with its resume point
+  is read from `/v1/episodes/{id}`.
 - Tracks carry `external_ids.isrc`, the code of the recording. The reference marks
   `external_ids` as deprecated, so nothing may depend on it being there; duplicate
   detection falls back to title and artists.

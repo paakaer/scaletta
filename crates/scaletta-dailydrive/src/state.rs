@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::plan::Plan;
 use crate::rotation::RotationState;
+use crate::usage::DriveUse;
 
 /// What Daily Drive remembers between runs.
 ///
@@ -28,6 +29,19 @@ pub struct State {
     /// and in files written before it existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<RotationState>,
+    /// Everything in the playlist as last written, in playlist order.
+    #[serde(default)]
+    pub item_uris: Vec<String>,
+    /// How far the user got in the last drives, oldest first.
+    #[serde(default)]
+    pub uses: Vec<DriveUse>,
+    /// How much longer or shorter than the settings the playlist is made.
+    #[serde(default = "one")]
+    pub length_factor: f64,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 impl State {
@@ -39,6 +53,9 @@ impl State {
             updated_at: now,
             music_chosen_at: now,
             rotation: plan.rotation.clone(),
+            item_uris: plan.uris(),
+            uses: plan.uses.clone(),
+            length_factor: plan.length_factor,
         }
     }
 
@@ -51,6 +68,9 @@ impl State {
             updated_at: now,
             music_chosen_at: previous.music_chosen_at,
             rotation: previous.rotation.clone(),
+            item_uris: plan.uris(),
+            uses: previous.uses.clone(),
+            length_factor: previous.length_factor,
         }
     }
 }
@@ -139,6 +159,9 @@ pub(crate) mod tests {
             notes: vec![],
             rotation: None,
             rotation_report: vec![],
+            uses: vec![],
+            length_factor: 1.0,
+            length_report: vec![],
         }
     }
 
@@ -184,6 +207,8 @@ pub(crate) mod tests {
 
         let state = store.load().unwrap().unwrap();
         assert_eq!(state.rotation, None);
+        assert!(state.item_uris.is_empty() && state.uses.is_empty());
+        assert_eq!(state.length_factor, 1.0);
     }
 
     #[test]

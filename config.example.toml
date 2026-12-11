@@ -66,6 +66,11 @@ playlist = "https://open.spotify.com/playlist/your-playlist-id"
 # description. This replaces whatever description the playlist had.
 # describe = true
 
+# Make the playlist longer or shorter from how far into it you got in the
+# last drives (needs a login). `songs` and the rotation's minutes are the
+# starting point; the length stays between half and twice them.
+# adapt_length = true
+
 # One block per show, in the order they should appear.
 [[dailydrive.podcasts]]
 show = "https://open.spotify.com/show/6BRSvIBNQnB68GuoXJRCnQ"
@@ -117,14 +122,12 @@ show = "https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1"
 # genres = 30
 
 # Podcast rotation: instead of (or as well as) listing shows one by one, let
-# the podcasts you follow take turns. Shows you hear most of come almost every
-# day; shows you dip into come every few days; shows you never touch get a
-# retry every few weeks. Needs a login (`scaletta auth login`). Shows listed
+# the podcasts you follow take turns, in tiers by how much of them you hear. Needs a login (`scaletta auth login`). Shows listed
 # under [[dailydrive.podcasts]] are left to those settings.
 # [dailydrive.rotation]
 # Podcast time per drive, in minutes, on top of the listed shows.
 # minutes = 60
-# Longer episodes come only from shows you listen to regularly.
+# Longer episodes come only from tier A.
 # long_episode_minutes = 40
 # Followed shows to leave out.
 # exclude = ["https://open.spotify.com/show/a-show-id"]
@@ -133,6 +136,12 @@ show = "https://open.spotify.com/show/6z4NLXyHPga1UmSJsPK7G1"
 # topics = ["economia", "attualità"]
 # How many podcasts you do not follow to try each week. 0 turns this off.
 # discover_per_week = 2
+# Once a week the shows are ranked by how much of them you heard and put in
+# tiers sized to how much you listen. To fix the tiers instead: the first 5 in
+# A, the next 7 in B, the next 10 in C, the rest in D...
+# tiers = [5, 7, 10]
+# ...and how often each plays, in days: A, B, C, and the rest.
+# every_days = [1, 2, 4, 7]
 
 # ---------------------------------------------------------------------------
 # Rediscover: a playlist of all-time favourites you have stopped playing.

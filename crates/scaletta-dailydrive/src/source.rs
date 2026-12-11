@@ -1,4 +1,4 @@
-use scaletta_core::{Episode, Result, Show, SpotifyClient, TimeRange, Track};
+use scaletta_core::{Episode, Play, Result, Show, SpotifyClient, TimeRange, Track};
 
 /// The lookups Daily Drive needs from Spotify.
 ///
@@ -22,6 +22,13 @@ pub trait Source {
     /// Whether `Episode::finished` can be trusted. Without a login that
     /// allows it, Spotify reports every episode as unfinished.
     fn knows_finished_episodes(&self) -> bool;
+
+    /// One episode, with how far the user got in it.
+    fn episode(&mut self, episode: &str, market: Option<&str>) -> Result<Episode>;
+
+    /// The tracks the user played last, newest first, with what each was
+    /// played from.
+    fn recently_played(&mut self) -> Result<Vec<Play>>;
 
     /// The podcasts the logged-in user follows.
     fn followed_shows(&mut self) -> Result<Vec<Show>>;
@@ -57,6 +64,14 @@ impl Source for SpotifyClient {
 
     fn knows_finished_episodes(&self) -> bool {
         SpotifyClient::knows_finished_episodes(self)
+    }
+
+    fn episode(&mut self, episode: &str, market: Option<&str>) -> Result<Episode> {
+        SpotifyClient::episode(self, episode, market)
+    }
+
+    fn recently_played(&mut self) -> Result<Vec<Play>> {
+        SpotifyClient::recently_played(self, scaletta_core::RECENTLY_PLAYED_MAX)
     }
 
     fn followed_shows(&mut self) -> Result<Vec<Show>> {

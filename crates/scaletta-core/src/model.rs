@@ -56,6 +56,9 @@ pub struct Play {
     pub album: Option<String>,
     /// How long the track is. Spotify does not say how much of it was heard.
     pub duration_ms: u64,
+    /// What it was played from, such as `spotify:playlist:<id>`, when
+    /// Spotify says.
+    pub context_uri: Option<String>,
 }
 
 /// A playlist, as much of it as scaletta needs to know.

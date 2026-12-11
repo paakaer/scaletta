@@ -292,6 +292,7 @@ one episode per show, in the pattern `PMMMM`.
 | `pattern` | Order of podcast (`P`) and music (`M`) slots. | `PMMMM` |
 | `songs` | How many songs. | `19` |
 | `shuffle` | Pick songs at random. | `true` |
+| `adapt_length` | Make the playlist longer or shorter from how far you get; see [A playlist as long as you listen](#a-playlist-as-long-as-you-listen). | `true` |
 | `describe` | After each update, write what the playlist holds and when into its description. This replaces the description it had. | `true` |
 | `podcasts`: `show` | A show to take episodes from. | |
 | `podcasts`: `episodes` | How many episodes. | `1` |
@@ -349,30 +350,49 @@ table and scaletta chooses among them for you, by how you actually listen:
 ```toml
 [dailydrive.rotation]
 minutes = 60               # podcast time per drive
-long_episode_minutes = 40  # longer episodes only from shows you listen to regularly
+long_episode_minutes = 40  # longer episodes only from tier A
 topics = ["economia"]      # where to look for new podcasts (optional)
 ```
 
 Every run looks at the ten newest episodes of each show you follow and how much of
-them you heard. Spotify does not say *when* you listened, only how far you got, so:
+them you heard. Spotify does not say *when* you listened, only how far you got.
 
-| You hear… | The show is a… | It comes up… |
+Once a week the shows are ranked by that and put in tiers A, B, C... The tiers follow
+how much you listen: tier A holds about as many shows as episodes you get through in
+a drive, and each tier after it is half as big again and plays half as often, until
+every show you follow has a tier. With 33 shows:
+
+| You hear per drive | Tiers | The last tier plays |
 |---|---|---|
-| most of its episodes | regular | whenever it has an episode you have not heard |
-| some of them | occasional | every few days, taking turns with the others |
-| none of them | dormant | once every three weeks, in case you changed your mind |
+| 2 episodes | A 2, B 3, C 5, D 7, E 10, F the rest | every 32 days |
+| 3 episodes (the start) | A 3, B 5, C 7, D 10, E the rest | every 16 days |
+| 8 episodes | A 8, B 12, C the rest | every 4 days |
 
-The standing of a show moves gradually, and the drive itself counts: an episode it
-offered that you left alone twice in a row moves its show down a step. A day you do
-not listen at all does not count against anything.
+So the more you listen, the bigger the tiers and the more often each show comes up.
+A plays every day, B every 2 days, C every 4, D every 8, and so on.
 
-Only fresh episodes are offered: a daily show's for two days, a weekly show's for
-two weeks. Regulars go in first, then the occasionals that have waited longest,
-then one dormant show, until `minutes` is used up.
+A show plays only when it has a fresh episode you have not heard: a daily show's
+for two days, a weekly show's for two weeks. Tier A goes in first, then B, and so on,
+until `minutes` is used up, so on a busy day the lower tiers wait. Episodes longer
+than `long_episode_minutes` come only from tier A. A show you start following
+between two rankings waits in the last tier until the next one.
+
+To fix the tiers instead, give their sizes and how often each plays, in days.
+`every_days` has one more number than `tiers`, for the shows past them all:
+
+```toml
+[dailydrive.rotation]
+tiers = [5, 7, 10]
+every_days = [1, 2, 4, 7]
+```
+
+The drive itself counts: an episode it offered that you left alone twice in a row
+moves its show down a tier until the next ranking. A day you do not listen at all
+does not count against anything.
 
 **New podcasts.** Spotify has no way to ask for similar podcasts, so scaletta makes
-an educated guess: other shows by the makers of your regulars, then shows on your
-`topics`, in a language your regulars use. It tries `discover_per_week` of them a
+an educated guess: other shows by the makers of your tier A shows, then shows on your
+`topics`, in a language your tier A shows use. It tries `discover_per_week` of them a
 week (2 by default; `0` turns it off). One you listen to stays in the rotation; one
 you skip twice is not tried again.
 
@@ -383,6 +403,24 @@ chose and does not change its mind halfway through the day.
 The rotation needs a login, since that is the only way Spotify tells what you have
 heard. Shows listed under `[[dailydrive.podcasts]]` are left to those settings, and
 `exclude` keeps a followed show out.
+
+#### A playlist as long as you listen
+
+Before each full run, scaletta checks how far you got in the playlist it wrote last
+time: songs from Spotify's list of recently played tracks (it says which playlist
+they were played from), episodes from how far you got in them. Over the last three
+drives you listened to:
+
+- if you reached 90% of the playlist or more, the next one is about 15% longer;
+- if you stopped before 75%, it shrinks to what you got through, plus 10%.
+
+This changes `songs` and the rotation's `minutes` together, between half and twice
+what the settings say. Days you do not listen do not count. `--dry-run` shows what it
+found under "Playlist length". It needs a login; `adapt_length = false` in
+`[dailydrive]` turns it off.
+
+Spotify keeps only your last 50 played tracks, and does not say what is playing right
+now, so a drive is judged the next morning.
 
 #### Where the songs come from
 

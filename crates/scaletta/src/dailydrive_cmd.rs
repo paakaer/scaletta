@@ -174,6 +174,12 @@ fn report(plan: &Plan) -> String {
             plan.track_count()
         ))
     ));
+    if !plan.length_report.is_empty() {
+        text.push_str(&format!("\n{}\n", ui::dim("Playlist length:")));
+        for line in &plan.length_report {
+            text.push_str(&format!("{}\n", ui::dim(format!("  {line}"))));
+        }
+    }
     if !plan.rotation_report.is_empty() {
         text.push_str(&format!("\n{}\n", ui::dim("Podcast rotation:")));
         for line in &plan.rotation_report {
@@ -308,7 +314,10 @@ mod tests {
             ],
             notes: vec!["Found only 1 of the 19 songs asked for.".to_string()],
             rotation: None,
-            rotation_report: vec!["News (regular, 90% heard): added.".to_string()],
+            rotation_report: vec!["News (tier A, 90% heard): added.".to_string()],
+            uses: vec![],
+            length_factor: 1.0,
+            length_report: vec!["Last drive: you got to item 2 of 2.".to_string()],
         };
 
         assert_eq!(
@@ -318,8 +327,11 @@ mod tests {
              \n\
              1 episodes and 1 songs.\n\
              \n\
+             Playlist length:\n\
+             \x20 Last drive: you got to item 2 of 2.\n\
+             \n\
              Podcast rotation:\n\
-             \x20 News (regular, 90% heard): added.\n\
+             \x20 News (tier A, 90% heard): added.\n\
              Note: Found only 1 of the 19 songs asked for.\n"
         );
     }
