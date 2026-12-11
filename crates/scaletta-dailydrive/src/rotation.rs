@@ -3,17 +3,15 @@
 //!
 //! Spotify does not say when someone listened to an episode, only how far
 //! they got. So the rotation looks at each show's recent episodes and scores
-//! the show by how much of them was heard:
-//!
-//! - a show the user hears most of is a **regular** and goes in whenever it
-//!   has an episode they have not heard;
-//! - a show they dip into is an **occasional** and takes turns, resting a
-//!   few days after each appearance;
-//! - a show they never touch is **dormant** and gets a retry every few
-//!   weeks, in case their taste changed.
+//! the show by how much of them was heard. Once a week the shows are ranked
+//! by that score and put in tiers: the best 5 in tier A, the next 7 in B,
+//! the next 10 in C, and the rest in D (the sizes are settings). Each tier
+//! has its pace: A every day, B every 2 days, C every 4, D once a week, as
+//! long as there is a fresh episode the user has not heard.
 //!
 //! The episodes put in the drive teach it too: an offered episode left
-//! untouched counts against its show. Podcasts the user does not follow can
+//! untouched counts against its show, and two in a row move it down a tier
+//! until the next ranking. Podcasts the user does not follow can
 //! be tried a couple of times a week ("discovery"); see [`discover`].
 //!
 //! Everything is limited by a time budget, so the drive does not turn into
@@ -39,14 +37,8 @@ const SAMPLED_WORTH: f64 = 0.4;
 /// How much a new look at a show moves its score. The rest is the old score,
 /// so one odd week does not change a show's standing at once.
 const NEW_LOOK_WEIGHT: f64 = 0.4;
-/// Scores from here up make a regular.
-const REGULAR_SCORE: f64 = 0.5;
-/// Scores from here up, below a regular, make an occasional.
-const OCCASIONAL_SCORE: f64 = 0.15;
-/// Days an occasional rests after appearing.
-const OCCASIONAL_REST_DAYS: i64 = 3;
-/// Days before a dormant show is tried again.
-const DORMANT_RETRY_DAYS: i64 = 21;
+/// Days between two rankings into tiers.
+const RANKING_DAYS: i64 = 7;
 /// After this many offered episodes in a row were left untouched, a show
 /// drops a tier, and a discovered show is dropped altogether.
 const IGNORED_LIMIT: u8 = 2;
@@ -70,6 +62,9 @@ pub struct RotationState {
     /// The days (since 1970) a podcast the user does not follow was tried.
     #[serde(default)]
     pub discovered_days: Vec<i64>,
+    /// The day the shows were last ranked into tiers.
+    #[serde(default)]
+    pub ranked_day: Option<i64>,
 }
 
 /// What the rotation remembers about one show.
@@ -96,41 +91,18 @@ pub struct ShowMemory {
     /// A discovered show the user did not take to. It is not tried again.
     #[serde(default)]
     pub dropped: bool,
+    /// The tier of the last ranking: 0 for A, 1 for B, and so on. Absent for
+    /// a show that was not around then.
+    #[serde(default)]
+    pub tier: Option<u8>,
 }
 
-/// How often a show comes up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Tier {
-    Regular,
-    Occasional,
-    Dormant,
-}
+/// A tier: 0 is A, the most listened to.
+pub type Tier = u8;
 
-impl Tier {
-    fn from_score(score: Option<f64>) -> Tier {
-        match score {
-            // A show not judged yet is given the middle ground.
-            None => Tier::Occasional,
-            Some(score) if score >= REGULAR_SCORE => Tier::Regular,
-            Some(score) if score >= OCCASIONAL_SCORE => Tier::Occasional,
-            Some(_) => Tier::Dormant,
-        }
-    }
-
-    fn lower(self) -> Tier {
-        match self {
-            Tier::Regular => Tier::Occasional,
-            Tier::Occasional | Tier::Dormant => Tier::Dormant,
-        }
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Tier::Regular => "regular",
-            Tier::Occasional => "occasional",
-            Tier::Dormant => "dormant",
-        }
-    }
+/// The letter of a tier: `A` for 0.
+pub fn tier_letter(tier: Tier) -> char {
+    char::from(b'A' + tier.min(25))
 }
 
 /// What the rotation decided.
@@ -215,6 +187,8 @@ fn minutes(ms: u64) -> u64 {
 /// A show looked at today.
 struct Looked {
     show: Show,
+    /// The tier the show plays in today: its ranked tier, one lower after
+    /// skipped offers.
     tier: Tier,
     memory: ShowMemory,
     episode: Option<Episode>,
@@ -296,6 +270,23 @@ pub fn rotate(
             _ => {}
         }
         show.memory.offered = None;
+    }
+
+    let last_tier = settings.last_tier();
+    let ranked_day = match previous.ranked_day {
+        Some(day) if today - day < RANKING_DAYS => day,
+        _ => {
+            rank(&mut looked, &settings.tiers);
+            report.push(format!(
+                "Tiers updated today from how much you heard; the next update is in \
+                 {RANKING_DAYS} days."
+            ));
+            today
+        }
+    };
+    for show in &mut looked {
+        // A show followed since the last ranking waits in the last tier.
+        show.tier = show.memory.tier.unwrap_or(last_tier).min(last_tier);
         settle_tier(show, settings, today);
     }
 
@@ -303,21 +294,16 @@ pub fn rotate(
     let mut used_ms = 0;
     let mut chosen: Vec<Episode> = Vec::new();
 
-    // Regulars first, best liked first; then occasionals, longest waiting
-    // first; then at most one dormant show, the one longest left alone.
+    // Tier A first, then B, and so on; within a tier, the show that has
+    // waited longest first, then the better liked.
     let mut order: Vec<usize> = (0..looked.len()).collect();
     order.sort_by(|&a, &b| {
         let (a, b) = (&looked[a], &looked[b]);
-        a.tier.cmp(&b.tier).then_with(|| match a.tier {
-            Tier::Regular => b
-                .memory
-                .score
-                .unwrap_or(0.0)
-                .total_cmp(&a.memory.score.unwrap_or(0.0)),
-            _ => a.memory.last_included_day.cmp(&b.memory.last_included_day),
-        })
+        a.tier
+            .cmp(&b.tier)
+            .then_with(|| a.memory.last_included_day.cmp(&b.memory.last_included_day))
+            .then_with(|| score_of(b).total_cmp(&score_of(a)))
     });
-    let mut dormant_taken = false;
     for index in order {
         let show = &mut looked[index];
         if show.left_out.is_some() {
@@ -326,10 +312,6 @@ pub fn rotate(
         let Some(episode) = show.episode.clone() else {
             continue;
         };
-        if show.tier == Tier::Dormant && dormant_taken {
-            show.left_out = Some("another dormant show had today's retry".to_string());
-            continue;
-        }
         let length = length_ms(&episode);
         if used_ms + length > budget_ms {
             show.left_out = Some(format!(
@@ -339,7 +321,6 @@ pub fn rotate(
             continue;
         }
         used_ms += length;
-        dormant_taken |= show.tier == Tier::Dormant;
         show.memory.last_included_day = Some(today);
         show.memory.offered = Some(episode.uri.clone());
         chosen.push(episode);
@@ -360,7 +341,7 @@ pub fn rotate(
     if discovery_due(settings, &discovered_days, today) && used_ms < budget_ms {
         let favourites: Vec<&Show> = looked
             .iter()
-            .filter(|show| show.tier == Tier::Regular && !show.memory.discovered)
+            .filter(|show| show.tier == 0 && !show.memory.discovered)
             .map(|show| &show.show)
             .collect();
         let all: Vec<&Show> = looked.iter().map(|show| &show.show).collect();
@@ -421,6 +402,7 @@ pub fn rotate(
             episodes: chosen,
             shows: memories,
             discovered_days,
+            ranked_day: Some(ranked_day),
         },
         report,
     })
@@ -454,7 +436,7 @@ fn look_at(show: Show, mut memory: ShowMemory, recent: &[Episode], today: i64) -
     }
 
     Looked {
-        tier: Tier::from_score(memory.score),
+        tier: memory.tier.unwrap_or(Tier::MAX),
         episode: next_episode(recent, today),
         offer_played,
         show,
@@ -463,8 +445,34 @@ fn look_at(show: Show, mut memory: ShowMemory, recent: &[Episode], today: i64) -
     }
 }
 
-/// Applies the rules that keep a show out today: skipped offers, rest days,
-/// and episodes too long for how much the user cares about the show.
+/// Ranks the shows by score into tiers of the given sizes; the shows past
+/// them all go in one more tier at the end. A show not judged yet counts as
+/// heard least.
+fn rank(looked: &mut [Looked], sizes: &[usize]) {
+    let mut order: Vec<usize> = (0..looked.len()).collect();
+    order.sort_by(|&a, &b| {
+        score_of(&looked[b])
+            .total_cmp(&score_of(&looked[a]))
+            .then_with(|| looked[a].show.name.cmp(&looked[b].show.name))
+    });
+    let mut tier: usize = 0;
+    let mut room = sizes.first().copied().unwrap_or(0);
+    for index in order {
+        while tier < sizes.len() && room == 0 {
+            tier += 1;
+            room = sizes.get(tier).copied().unwrap_or(0);
+        }
+        looked[index].memory.tier = Some(u8::try_from(tier).unwrap_or(u8::MAX));
+        room = room.saturating_sub(1);
+    }
+}
+
+fn score_of(show: &Looked) -> f64 {
+    show.memory.score.unwrap_or(-1.0)
+}
+
+/// Applies the rules that keep a show out today: skipped offers, its tier's
+/// pace, and episodes too long for a show outside tier A.
 fn settle_tier(show: &mut Looked, settings: &RotationConfig, today: i64) {
     if show.memory.ignored_offers >= IGNORED_LIMIT {
         if show.memory.discovered {
@@ -472,28 +480,23 @@ fn settle_tier(show: &mut Looked, settings: &RotationConfig, today: i64) {
             show.left_out = Some("its episodes were skipped; it will not be tried again".into());
             return;
         }
-        show.tier = show.tier.lower();
+        show.tier = (show.tier + 1).min(settings.last_tier());
     }
-    let since = show.memory.last_included_day.map(|day| today - day);
     let Some(episode) = &show.episode else {
         show.left_out = Some("nothing new and unheard".to_string());
         return;
     };
-    match (show.tier, since) {
-        (Tier::Occasional, Some(days)) if days < OCCASIONAL_REST_DAYS => {
-            show.left_out = Some(format!("resting, it was in the drive {days} day(s) ago"));
-        }
-        (Tier::Dormant, Some(days)) if days < DORMANT_RETRY_DAYS => {
-            show.left_out = Some(format!(
-                "not tried again until {DORMANT_RETRY_DAYS} days pass"
-            ));
-        }
-        _ => {}
+    let every = settings.every_days_for(show.tier);
+    if let Some(days) = show.memory.last_included_day.map(|day| today - day)
+        && days < every
+    {
+        show.left_out = Some(format!("plays every {every} days, last {days} day(s) ago"));
+        return;
     }
     let limit_ms = u64::from(settings.long_episode_minutes) * 60_000;
-    if show.left_out.is_none() && show.tier != Tier::Regular && length_ms(episode) > limit_ms {
+    if show.tier != 0 && length_ms(episode) > limit_ms {
         show.left_out = Some(format!(
-            "\"{}\" is {} min, long for a show you do not listen to often",
+            "\"{}\" is {} min, long for a show outside tier A",
             episode.name,
             minutes(episode.duration_ms)
         ));
@@ -510,9 +513,10 @@ fn length_ms(episode: &Episode) -> u64 {
 
 /// One line for the run's report.
 fn describe(show: &Looked) -> String {
+    let tier = tier_letter(show.tier);
     let standing = match show.memory.score {
-        Some(score) => format!("{}, {:.0}% heard", show.tier.as_str(), score * 100.0),
-        None => format!("{}, not judged yet", show.tier.as_str()),
+        Some(score) => format!("tier {tier}, {:.0}% heard", score * 100.0),
+        None => format!("tier {tier}, not judged yet"),
     };
     let outcome = match (&show.left_out, &show.episode) {
         (Some(reason), _) => format!("left out: {reason}"),
@@ -523,8 +527,7 @@ fn describe(show: &Looked) -> String {
         ),
         _ => "left out".to_string(),
     };
-    let tip = if show.memory.discovered && show.tier != Tier::Dormant && show.memory.score.is_some()
-    {
+    let tip = if show.memory.discovered && show.memory.score.is_some_and(|score| score >= 0.5) {
         " You seem to like it: follow it on Spotify to keep it."
     } else {
         ""
@@ -791,7 +794,7 @@ mod tests {
         assert_eq!(score("news"), 1.0);
         assert!((score("talk") - 2.0 / 9.0).abs() < 1e-9);
         assert_eq!(score("never"), 0.0);
-        // A regular, an occasional and a dormant show, in that order.
+        // Ranked in that order, so they go in that order.
         assert_eq!(chosen(&rotation), ["news/e0", "talk/e0", "never/e0"]);
     }
 
@@ -827,57 +830,6 @@ mod tests {
     }
 
     #[test]
-    fn occasionals_rest_and_dormant_shows_wait_weeks_for_a_retry() {
-        let mut fake = Fake {
-            followed: vec![
-                (show("news", "", "it"), episodes("news", 1, 9, 15)),
-                (show("talk", "", "it"), episodes("talk", 1, 2, 15)),
-                (show("never", "", "it"), episodes("never", 1, 0, 15)),
-            ],
-            ..Fake::default()
-        };
-        let lately = |days_ago: i64, score: f64| ShowMemory {
-            score: Some(score),
-            last_included_day: Some(today() - days_ago),
-            ..ShowMemory::default()
-        };
-
-        let recent = remembered(&[
-            ("news", lately(1, 1.0)),
-            ("talk", lately(1, 0.2)),
-            ("never", lately(5, 0.0)),
-        ]);
-        let rotation = run(&mut fake, &settings(), Some(&recent));
-        assert_eq!(chosen(&rotation), ["news/e0"]);
-        assert!(rotation.report.iter().any(|line| line.contains("resting")));
-
-        let long_ago = remembered(&[
-            ("news", lately(1, 1.0)),
-            ("talk", lately(3, 0.2)),
-            ("never", lately(30, 0.0)),
-        ]);
-        let rotation = run(&mut fake, &settings(), Some(&long_ago));
-        assert_eq!(chosen(&rotation), ["news/e0", "talk/e0", "never/e0"]);
-        assert_eq!(
-            rotation.state.shows["talk"].last_included_day,
-            Some(today())
-        );
-    }
-
-    #[test]
-    fn only_one_dormant_show_is_retried_per_drive() {
-        let mut fake = Fake {
-            followed: vec![
-                (show("a", "", "it"), episodes("a", 1, 0, 10)),
-                (show("b", "", "it"), episodes("b", 1, 0, 10)),
-            ],
-            ..Fake::default()
-        };
-        let rotation = run(&mut fake, &settings(), None);
-        assert_eq!(chosen(&rotation), ["a/e0"]);
-    }
-
-    #[test]
     fn the_time_budget_limits_the_podcasts() {
         let mut fake = Fake {
             followed: ["a", "b", "c"]
@@ -893,29 +845,6 @@ mod tests {
                 .report
                 .iter()
                 .any(|line| line.contains("60-minute budget"))
-        );
-    }
-
-    #[test]
-    fn long_episodes_come_only_from_regulars() {
-        let mut fake = Fake {
-            followed: vec![
-                (show("fan", "", "it"), episodes("fan", 7, 9, 50)),
-                (show("meh", "", "it"), episodes("meh", 7, 2, 50)),
-            ],
-            ..Fake::default()
-        };
-        let settings = RotationConfig {
-            minutes: 120,
-            ..settings()
-        };
-        let rotation = run(&mut fake, &settings, None);
-        assert_eq!(chosen(&rotation), ["fan/e0"]);
-        assert!(
-            rotation
-                .report
-                .iter()
-                .any(|line| line.contains("50 min, long"))
         );
     }
 
@@ -972,6 +901,189 @@ mod tests {
         assert!(rotation.report[0].contains("does not count"));
     }
 
+    /// Settings with small tiers: one show in A, two in B, the rest in C;
+    /// A every day, B every 2 days, C every 4.
+    fn small_tiers() -> RotationConfig {
+        RotationConfig {
+            tiers: vec![1, 2],
+            every_days: vec![1, 2, 4],
+            minutes: 600,
+            ..settings()
+        }
+    }
+
+    /// Five shows heard 9, 7, 5, 3 and 0 times out of 9.
+    fn five_shows() -> Fake {
+        Fake {
+            followed: [("s9", 9), ("s7", 7), ("s5", 5), ("s3", 3), ("s0", 0)]
+                .iter()
+                .map(|(id, heard)| (show(id, "", "it"), episodes(id, 1, *heard, 10)))
+                .collect(),
+            ..Fake::default()
+        }
+    }
+
+    fn tiers(rotation: &Rotation) -> Vec<(String, char)> {
+        rotation
+            .state
+            .shows
+            .iter()
+            .map(|(id, memory)| (id.clone(), tier_letter(memory.tier.unwrap())))
+            .collect()
+    }
+
+    #[test]
+    fn ranks_shows_into_tiers_of_the_given_sizes() {
+        let rotation = run(&mut five_shows(), &small_tiers(), None);
+
+        let expected = [
+            ("s0", 'C'),
+            ("s3", 'C'),
+            ("s5", 'B'),
+            ("s7", 'B'),
+            ("s9", 'A'),
+        ];
+        let expected: Vec<(String, char)> = expected
+            .iter()
+            .map(|(id, tier)| (id.to_string(), *tier))
+            .collect();
+        assert_eq!(tiers(&rotation), expected);
+        assert_eq!(rotation.state.ranked_day, Some(today()));
+        assert!(rotation.report[0].contains("Tiers updated today"));
+        // Nothing has played yet, so every tier is due.
+        assert_eq!(chosen(&rotation).len(), 5);
+        assert_eq!(chosen(&rotation)[0], "s9/e0");
+    }
+
+    #[test]
+    fn the_default_tiers_hold_5_7_and_10_and_the_rest() {
+        let mut fake = Fake {
+            followed: (0..25)
+                .map(|n| {
+                    let id = format!("show{n:02}");
+                    let heard = 9 - (n * 9 / 25);
+                    (show(&id, "", "it"), episodes(&id, 1, heard, 1))
+                })
+                .collect(),
+            ..Fake::default()
+        };
+        let rotation = run(&mut fake, &settings(), None);
+        let count = |letter: char| {
+            tiers(&rotation)
+                .iter()
+                .filter(|(_, t)| *t == letter)
+                .count()
+        };
+        assert_eq!(
+            [count('A'), count('B'), count('C'), count('D')],
+            [5, 7, 10, 3]
+        );
+    }
+
+    #[test]
+    fn each_tier_plays_at_its_own_pace() {
+        let mut fake = five_shows();
+        let first = run(&mut fake, &small_tiers(), None);
+        // Played the day before yesterday, everything heard as before.
+        let mut previous = first.state.clone();
+        for memory in previous.shows.values_mut() {
+            memory.offered = None;
+            memory.last_included_day = Some(today() - 1);
+        }
+        let rotation = run(&mut fake, &small_tiers(), Some(&previous));
+        assert_eq!(chosen(&rotation), ["s9/e0"]);
+        assert!(
+            rotation
+                .report
+                .iter()
+                .any(|line| line.contains("plays every 2 days"))
+        );
+
+        for memory in previous.shows.values_mut() {
+            memory.last_included_day = Some(today() - 2);
+        }
+        let rotation = run(&mut fake, &small_tiers(), Some(&previous));
+        assert_eq!(chosen(&rotation), ["s9/e0", "s7/e0", "s5/e0"]);
+    }
+
+    #[test]
+    fn tiers_are_kept_for_a_week_then_ranked_again() {
+        let mut fake = five_shows();
+        let mut previous = run(&mut fake, &small_tiers(), None).state;
+        // Say s0 had been the favourite at the last ranking, three days ago.
+        previous.ranked_day = Some(today() - 3);
+        previous.shows.get_mut("s0").unwrap().tier = Some(0);
+        previous.shows.get_mut("s9").unwrap().tier = Some(2);
+        for memory in previous.shows.values_mut() {
+            memory.offered = None;
+        }
+
+        let rotation = run(&mut fake, &small_tiers(), Some(&previous));
+        assert_eq!(rotation.state.shows["s0"].tier, Some(0));
+        assert_eq!(rotation.state.ranked_day, Some(today() - 3));
+        assert!(
+            !rotation
+                .report
+                .iter()
+                .any(|line| line.contains("Tiers updated"))
+        );
+
+        previous.ranked_day = Some(today() - 7);
+        let rotation = run(&mut fake, &small_tiers(), Some(&previous));
+        assert_eq!(rotation.state.shows["s0"].tier, Some(2));
+        assert_eq!(rotation.state.shows["s9"].tier, Some(0));
+    }
+
+    #[test]
+    fn a_show_followed_since_the_ranking_waits_in_the_last_tier() {
+        let mut fake = five_shows();
+        let mut previous = run(&mut fake, &small_tiers(), None).state;
+        previous.shows.remove("s9");
+        for memory in previous.shows.values_mut() {
+            memory.offered = None;
+        }
+        let rotation = run(&mut fake, &small_tiers(), Some(&previous));
+        assert_eq!(
+            rotation
+                .report
+                .iter()
+                .filter(|l| l.starts_with("Show s9"))
+                .count(),
+            1
+        );
+        assert!(
+            rotation
+                .report
+                .iter()
+                .any(|l| l.starts_with("Show s9 (tier C"))
+        );
+    }
+
+    #[test]
+    fn long_episodes_come_only_from_tier_a() {
+        let mut fake = Fake {
+            followed: vec![
+                (show("fan", "", "it"), episodes("fan", 7, 9, 50)),
+                (show("meh", "", "it"), episodes("meh", 7, 2, 50)),
+            ],
+            ..Fake::default()
+        };
+        let settings = RotationConfig {
+            tiers: vec![1],
+            every_days: vec![1, 1],
+            minutes: 120,
+            ..settings()
+        };
+        let rotation = run(&mut fake, &settings, None);
+        assert_eq!(chosen(&rotation), ["fan/e0"]);
+        assert!(
+            rotation
+                .report
+                .iter()
+                .any(|line| line.contains("long for a show outside tier A"))
+        );
+    }
+
     #[test]
     fn a_show_skipped_twice_drops_a_tier() {
         let mut fake = Fake {
@@ -988,7 +1100,7 @@ mod tests {
             },
         )]);
         let rotation = run(&mut fake, &settings(), Some(&previous));
-        // Now an occasional, and occasionals rest after appearing.
+        // Now in tier B, which plays every 2 days.
         assert!(chosen(&rotation).is_empty());
     }
 

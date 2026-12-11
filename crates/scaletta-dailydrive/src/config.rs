@@ -56,8 +56,7 @@ pub struct RotationConfig {
     /// `[[dailydrive.podcasts]]` come on top of it.
     pub minutes: u32,
 
-    /// Episodes longer than this go in only from shows the user listens to
-    /// regularly.
+    /// Episodes longer than this go in only from shows in tier A.
     pub long_episode_minutes: u32,
 
     /// Followed shows to leave out of the rotation: IDs, links or URIs.
@@ -69,6 +68,27 @@ pub struct RotationConfig {
     /// How many podcasts the user does not follow to try, per week. `0`
     /// turns the search for new podcasts off.
     pub discover_per_week: u32,
+
+    /// How many shows go in each tier, best listened to first: A, B, C...
+    /// The shows past them all make up one more tier at the end.
+    pub tiers: Vec<usize>,
+
+    /// How often each tier plays, in days, starting with A; one more than
+    /// `tiers`, for the shows past them all.
+    pub every_days: Vec<i64>,
+}
+
+impl RotationConfig {
+    /// The tier of the shows past all the sized ones.
+    pub fn last_tier(&self) -> u8 {
+        u8::try_from(self.tiers.len()).unwrap_or(u8::MAX)
+    }
+
+    /// How often a tier plays, in days.
+    pub fn every_days_for(&self, tier: u8) -> i64 {
+        let index = usize::from(tier).min(self.every_days.len().saturating_sub(1));
+        self.every_days.get(index).copied().unwrap_or(1)
+    }
 }
 
 impl Default for RotationConfig {
@@ -79,6 +99,8 @@ impl Default for RotationConfig {
             exclude: Vec::new(),
             topics: Vec::new(),
             discover_per_week: 2,
+            tiers: vec![5, 7, 10],
+            every_days: vec![1, 2, 4, 7],
         }
     }
 }
@@ -333,6 +355,22 @@ impl DailyDriveConfig {
                     "[dailydrive.rotation] `discover_per_week` can be at most 7".to_string(),
                 ));
             }
+            if rotation.tiers.is_empty() || rotation.tiers.len() > 25 || rotation.tiers.contains(&0)
+            {
+                return Err(Error::Config(
+                    "[dailydrive.rotation] `tiers` needs from 1 to 25 sizes, each at least 1"
+                        .to_string(),
+                ));
+            }
+            if rotation.every_days.len() != rotation.tiers.len() + 1
+                || rotation.every_days.iter().any(|days| *days < 1)
+            {
+                return Err(Error::Config(format!(
+                    "[dailydrive.rotation] `every_days` needs {} numbers of days, at least 1 \
+                     each: one per tier in `tiers` and one for the shows past them",
+                    rotation.tiers.len() + 1
+                )));
+            }
             if let Some(blank) = rotation.topics.iter().find(|topic| topic.trim().is_empty()) {
                 return Err(Error::Config(format!("{blank:?} is not a topic")));
             }
@@ -398,6 +436,8 @@ pub(crate) mod tests {
             exclude = ["{SHOW}"]
             topics = ["economia"]
             discover_per_week = 0
+            tiers = [3, 4]
+            every_days = [1, 3, 7]
             "#
         ))
         .unwrap();
@@ -407,6 +447,11 @@ pub(crate) mod tests {
         assert_eq!(rotation.exclude, [SHOW]);
         assert_eq!(rotation.topics, ["economia"]);
         assert_eq!(rotation.discover_per_week, 0);
+        assert_eq!(rotation.tiers, [3, 4]);
+        assert_eq!(rotation.every_days, [1, 3, 7]);
+        assert_eq!(rotation.last_tier(), 2);
+        assert_eq!(rotation.every_days_for(1), 3);
+        assert_eq!(rotation.every_days_for(9), 7);
     }
 
     #[test]
@@ -418,6 +463,13 @@ pub(crate) mod tests {
             ("topics = [\" \"]", "not a topic"),
             ("exclude = [\"not a show\"]", "show"),
             ("speed = 2", "unknown field"),
+            ("tiers = []", "from 1 to 25 sizes"),
+            (
+                "tiers = [5, 0]\nevery_days = [1, 2, 3]",
+                "from 1 to 25 sizes",
+            ),
+            ("tiers = [5, 7]", "needs 3 numbers of days"),
+            ("every_days = [1, 2, 0, 7]", "at least 1"),
         ] {
             let error = parse(&format!("{base}{extra}")).unwrap_err().to_string();
             assert!(error.contains(expected), "{extra}: {error}");

@@ -1045,7 +1045,12 @@ mod tests {
         );
         let rotation = result.rotation.unwrap();
         assert_eq!(rotation.shows.keys().collect::<Vec<_>>(), [THIRD_SHOW]);
-        assert_eq!(result.rotation_report.len(), 1);
+        assert!(
+            result
+                .rotation_report
+                .iter()
+                .any(|line| line.contains("tier A"))
+        );
     }
 
     #[test]

@@ -349,30 +349,44 @@ table and scaletta chooses among them for you, by how you actually listen:
 ```toml
 [dailydrive.rotation]
 minutes = 60               # podcast time per drive
-long_episode_minutes = 40  # longer episodes only from shows you listen to regularly
+long_episode_minutes = 40  # longer episodes only from tier A
 topics = ["economia"]      # where to look for new podcasts (optional)
 ```
 
 Every run looks at the ten newest episodes of each show you follow and how much of
-them you heard. Spotify does not say *when* you listened, only how far you got, so:
+them you heard. Spotify does not say *when* you listened, only how far you got.
 
-| You hear… | The show is a… | It comes up… |
+Once a week the shows are ranked by that and put in tiers:
+
+| Tier | Shows | Plays |
 |---|---|---|
-| most of its episodes | regular | whenever it has an episode you have not heard |
-| some of them | occasional | every few days, taking turns with the others |
-| none of them | dormant | once every three weeks, in case you changed your mind |
+| A | the 5 you hear most | every day |
+| B | the next 7 | every 2 days |
+| C | the next 10 | every 4 days |
+| D | all the others | once a week |
 
-The standing of a show moves gradually, and the drive itself counts: an episode it
-offered that you left alone twice in a row moves its show down a step. A day you do
-not listen at all does not count against anything.
+A show plays only when it has a fresh episode you have not heard: a daily show's
+for two days, a weekly show's for two weeks. Tier A goes in first, then B, and so on,
+until `minutes` is used up, so on a busy day the lower tiers wait. Episodes longer
+than `long_episode_minutes` come only from tier A. A show you start following
+between two rankings waits in the last tier until the next one.
 
-Only fresh episodes are offered: a daily show's for two days, a weekly show's for
-two weeks. Regulars go in first, then the occasionals that have waited longest,
-then one dormant show, until `minutes` is used up.
+To change the tiers, give their sizes and how often each plays, in days. `every_days`
+has one more number than `tiers`, for the shows past them all:
+
+```toml
+[dailydrive.rotation]
+tiers = [5, 7, 10]
+every_days = [1, 2, 4, 7]
+```
+
+The drive itself counts: an episode it offered that you left alone twice in a row
+moves its show down a tier until the next ranking. A day you do not listen at all
+does not count against anything.
 
 **New podcasts.** Spotify has no way to ask for similar podcasts, so scaletta makes
-an educated guess: other shows by the makers of your regulars, then shows on your
-`topics`, in a language your regulars use. It tries `discover_per_week` of them a
+an educated guess: other shows by the makers of your tier A shows, then shows on your
+`topics`, in a language your tier A shows use. It tries `discover_per_week` of them a
 week (2 by default; `0` turns it off). One you listen to stays in the rotation; one
 you skip twice is not tried again.
 

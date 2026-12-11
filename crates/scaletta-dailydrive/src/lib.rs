@@ -34,7 +34,7 @@ pub use error::{Error, Result};
 pub use mix::mix;
 pub use pattern::{MixPattern, PatternError, Slot};
 pub use plan::{Plan, Refresh, plan, refresh_podcasts};
-pub use rotation::{Rotation, RotationState, ShowMemory, Tier, rotate};
+pub use rotation::{Rotation, RotationState, ShowMemory, Tier, rotate, tier_letter};
 pub use select::{Pools, apportion, select_music};
 pub use source::Source;
 pub use state::{State, StateStore};
