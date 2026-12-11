@@ -648,7 +648,9 @@ If you built it yourself, the program is at `$HOME/.cargo/bin/scaletta` instead.
 Things to know:
 
 - **Time zone.** Times are in the server's own time zone, and most servers run on UTC.
-  `date` shows what the server thinks the time is.
+  `date` shows what the server thinks the time is. To use your own time, set the
+  server's zone and restart cron: `sudo timedatectl set-timezone Europe/Rome`, then
+  `sudo systemctl restart cron`.
 - **Different minutes.** Keep the jobs on different minutes, as above, so they never
   run at once.
 - **The login expires.** After 180 days every run fails with

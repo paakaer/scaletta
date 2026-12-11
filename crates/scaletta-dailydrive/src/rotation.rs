@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::RotationConfig;
 use crate::error::{Error, Result};
-use crate::source::Source;
+use crate::source::{Source, newest_episodes};
 
 /// How many of a show's newest episodes are looked at.
 const RECENT_EPISODES: u8 = 10;
@@ -698,7 +698,7 @@ fn discover(
         speaks && !known.contains(&show.id) && seen.insert(show.id.clone())
     });
     for show in suitable.take(DISCOVERY_LOOKUPS) {
-        let newest = source.show_episodes(&show, 1, 0, market)?;
+        let newest = newest_episodes(source, &show, 1, market)?;
         let Some(episode) = newest.into_iter().next() else {
             continue;
         };
