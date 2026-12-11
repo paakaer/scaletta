@@ -1,4 +1,6 @@
-use scaletta_core::{Episode, Play, Result, Show, SpotifyClient, TimeRange, Track};
+use scaletta_core::{
+    EPISODES_LIMIT_MAX, Episode, Play, Result, Show, SpotifyClient, TimeRange, Track,
+};
 
 /// The lookups Daily Drive needs from Spotify.
 ///
@@ -42,6 +44,29 @@ pub trait Source {
     -> Result<Vec<Track>>;
 
     fn playlist_tracks(&mut self, playlist: &str) -> Result<Vec<Track>>;
+}
+
+/// How many episodes more than wanted are asked for, see [`newest_episodes`].
+const HIDDEN_ALLOWANCE: u8 = 5;
+
+/// The `count` newest episodes of a show that Spotify lets apps play.
+///
+/// Spotify sometimes puts `null` in a show's list where an episode is not
+/// available to apps, even at the top: asking The Essential for its newest
+/// episode got `[null]` while the app showed today's. So a few more are
+/// asked for and the first `count` that are there are kept.
+pub(crate) fn newest_episodes(
+    source: &mut impl Source,
+    show: &Show,
+    count: u8,
+    market: Option<&str>,
+) -> Result<Vec<Episode>> {
+    let ask = count
+        .saturating_add(HIDDEN_ALLOWANCE)
+        .min(EPISODES_LIMIT_MAX);
+    let mut episodes = source.show_episodes(show, ask, 0, market)?;
+    episodes.truncate(usize::from(count));
+    Ok(episodes)
 }
 
 /// The real thing. `SpotifyClient` already has methods with these names, so

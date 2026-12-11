@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::mix::mix;
 use crate::rotation::{RotationState, rotate};
 use crate::select::{Pools, select_music};
-use crate::source::Source;
+use crate::source::{Source, newest_episodes};
 use crate::state::State;
 use crate::usage::{DriveUse, adjust, capacity, measure, remember, scaled};
 
@@ -330,7 +330,7 @@ fn gather_episodes(
         let show = resolve_show(source, &podcast.show, podcast.name.as_deref(), market)?;
         let found = match podcast.mode {
             EpisodeMode::Newest => {
-                let newest = source.show_episodes(&show, podcast.episodes, 0, market)?;
+                let newest = newest_episodes(source, &show, podcast.episodes, market)?;
                 if newest.is_empty() {
                     notes.push(format!("No episodes found for {}.", show.name));
                 }
@@ -410,7 +410,7 @@ fn oldest_unplayed(
             "Every episode of {} that was checked is finished; using the newest.",
             show.name
         ));
-        return Ok(source.show_episodes(show, podcast.episodes, 0, market)?);
+        return Ok(newest_episodes(source, show, podcast.episodes, market)?);
     }
 
     // Spotify lists the newest first, so the oldest are at the end.
@@ -456,7 +456,7 @@ fn newest_if_unfinished(
     show: &Show,
     market: Option<&str>,
 ) -> Result<Option<Episode>> {
-    let newest = source.show_episodes(show, 1, 0, market)?.into_iter().next();
+    let newest = newest_episodes(source, show, 1, market)?.into_iter().next();
     Ok(newest.filter(|episode| !episode.finished))
 }
 
@@ -548,6 +548,9 @@ mod tests {
         newest_day: Option<i64>,
         /// What Spotify lists as recently played.
         plays: Vec<scaletta_core::Play>,
+        /// Whether every show's newest episode is hidden from apps, as
+        /// Spotify does for some: it lists `null` in its place.
+        hidden_newest: bool,
         /// Episodes the user got 10 minutes into, read one by one.
         started: Vec<&'static str>,
     }
@@ -734,7 +737,10 @@ mod tests {
                 return Ok(Vec::new());
             }
             let last = (offset + usize::from(limit)).min(EPISODES_PER_SHOW);
+            let hidden_newest = self.hidden_newest;
             Ok((offset + 1..=last)
+                // The client leaves out what Spotify lists as `null`.
+                .filter(|n| !(hidden_newest && *n == 1))
                 .map(|n| {
                     let uri = format!("{}/e{n}", show.name);
                     // Episode 1 came out on `newest_day`, each older one a
@@ -888,9 +894,9 @@ mod tests {
         assert_eq!(
             spotify.calls,
             [
-                format!("episodes {SHOW} 1 +0 Some(\"IT\")"),
+                format!("episodes {SHOW} 6 +0 Some(\"IT\")"),
                 format!("show {OTHER_SHOW} Some(\"IT\")"),
-                format!("episodes {OTHER_SHOW} 2 +0 Some(\"IT\")"),
+                format!("episodes {OTHER_SHOW} 7 +0 Some(\"IT\")"),
                 "top short 30".to_string(),
             ]
         );
@@ -1010,7 +1016,7 @@ mod tests {
         assert_eq!(uris(&result), ["News/e1"]);
         assert_eq!(
             spotify.calls,
-            [format!("episodes {SHOW} 1 +0 Some(\"IT\")")]
+            [format!("episodes {SHOW} 6 +0 Some(\"IT\")")]
         );
 
         // `top_tracks = 0` turns that source off on its own.
@@ -1155,7 +1161,7 @@ mod tests {
         assert_eq!(uris(&result), ["Talk/e1"]);
         assert_eq!(
             spotify.calls,
-            [format!("episodes {SHOW} 1 +0 Some(\"IT\")")]
+            [format!("episodes {SHOW} 6 +0 Some(\"IT\")")]
         );
     }
 
@@ -1172,10 +1178,10 @@ mod tests {
         assert_eq!(
             spotify.calls,
             [
-                format!("episodes {SHOW} 1 +0 Some(\"IT\")"),
-                format!("episodes {OTHER_SHOW} 1 +0 Some(\"IT\")"),
+                format!("episodes {SHOW} 6 +0 Some(\"IT\")"),
+                format!("episodes {OTHER_SHOW} 6 +0 Some(\"IT\")"),
                 format!("show {THIRD_SHOW} Some(\"IT\")"),
-                format!("episodes {THIRD_SHOW} 1 +0 Some(\"IT\")"),
+                format!("episodes {THIRD_SHOW} 6 +0 Some(\"IT\")"),
             ]
         );
     }
@@ -1294,6 +1300,23 @@ mod tests {
     }
 
     #[test]
+    fn an_episode_hidden_at_the_top_of_a_show_does_not_hide_the_rest() {
+        // Spotify answered The Essential's newest episode with `[null]`.
+        let mut spotify = FakeSpotify {
+            hidden_newest: true,
+            ..FakeSpotify::default()
+        };
+        let result = run(
+            &mut spotify,
+            &format!("songs = 0\n[[podcasts]]\nshow = \"{SHOW}\"\nname = \"News\""),
+        )
+        .unwrap();
+
+        assert_eq!(uris(&result), ["News/e2"]);
+        assert!(result.notes.is_empty(), "{:?}", result.notes);
+    }
+
+    #[test]
     fn top_tracks_are_never_fewer_than_the_songs_asked_for() {
         let mut spotify = FakeSpotify {
             top_tracks_available: 100,
@@ -1393,8 +1416,8 @@ mod tests {
         assert_eq!(
             spotify.calls,
             [
-                format!("episodes {OTHER_SHOW} 1 +0 Some(\"IT\")"),
-                format!("episodes {SHOW} 1 +0 Some(\"IT\")"),
+                format!("episodes {OTHER_SHOW} 6 +0 Some(\"IT\")"),
+                format!("episodes {SHOW} 6 +0 Some(\"IT\")"),
             ]
         );
         // What gets remembered next: the new episodes, the same songs.
