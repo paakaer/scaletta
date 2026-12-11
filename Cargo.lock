@@ -1388,7 +1388,7 @@ dependencies = [
 
 [[package]]
 name = "scaletta"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1409,7 +1409,7 @@ dependencies = [
 
 [[package]]
 name = "scaletta-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64",
  "dirs",
@@ -1426,7 +1426,7 @@ dependencies = [
 
 [[package]]
 name = "scaletta-dailydrive"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "fastrand",
  "scaletta-core",
@@ -1439,7 +1439,7 @@ dependencies = [
 
 [[package]]
 name = "scaletta-history"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "rusqlite",
  "scaletta-core",
@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "scaletta-playlists"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "fastrand",
  "scaletta-core",
@@ -1463,7 +1463,7 @@ dependencies = [
 
 [[package]]
 name = "scaletta-update"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "flate2",
  "mockito",
