@@ -381,18 +381,26 @@ impl SpotifyClient {
         }
     }
 
+    /// Whether the user's login includes the permission `scope`, so a
+    /// feature can do without it instead of failing. A login that lists no
+    /// scopes at all says nothing either way, and counts as having it.
+    /// Without a user, the answer is no.
+    pub fn has_permission(&self, scope: &str) -> bool {
+        match &self.session {
+            Session::User { token, .. } => {
+                token.scopes.is_empty() || token.scopes.iter().any(|held| held == scope)
+            }
+            Session::App { .. } => false,
+        }
+    }
+
     /// Checks that the user's login covers `scope` before asking Spotify,
     /// which would only answer "forbidden" without saying why.
     fn require_scope(&self, scope: &'static str) -> Result<()> {
-        match &self.session {
-            // A login that lists no scopes at all says nothing either way,
-            // so Spotify is left to decide.
-            Session::User { token, .. }
-                if !token.scopes.is_empty() && !token.scopes.iter().any(|held| held == scope) =>
-            {
-                Err(Error::MissingPermission { scope })
-            }
-            _ => Ok(()),
+        if self.is_user() && !self.has_permission(scope) {
+            Err(Error::MissingPermission { scope })
+        } else {
+            Ok(())
         }
     }
 
@@ -1053,6 +1061,9 @@ mod tests {
         let mut client = SpotifyClient::for_user(auth, fx.store.clone())
             .unwrap()
             .with_api_url(fx.server.url());
+
+        assert!(client.has_permission("user-top-read"));
+        assert!(!client.has_permission("user-read-recently-played"));
 
         // No mock is set up: a request would come back as an API error.
         let error = client.recently_played(50).unwrap_err();

@@ -11,9 +11,36 @@ use crate::token::{AppToken, UserToken};
 /// Spotify's account service, which handles logins and hands out tokens.
 pub const ACCOUNTS_URL: &str = "https://accounts.spotify.com";
 
-/// What scaletta asks the user to allow. Keep this list as short as the
-/// features need; adding a scope means every user has to log in again.
+/// Every permission scaletta asks for when the user logs in.
+///
+/// Spotify asks the user to approve each new permission, so one that is
+/// added later means logging in again by hand. To avoid that, the login asks
+/// up front for every permission a likely feature could use, not only for
+/// [`USED_SCOPES`]: controlling playback (start the drive on a speaker),
+/// saving to the library (follow a show the rotation found), reading
+/// followed artists, and uploading playlist covers. Scopes that only reveal
+/// the account's email or profile are left out: scaletta has no use for
+/// them, and Spotify does not give them to personal apps anyway.
 pub const SCOPES: &[&str] = &[
+    "playlist-read-private",
+    "playlist-read-collaborative",
+    "playlist-modify-private",
+    "playlist-modify-public",
+    "user-top-read",
+    SCOPE_RECENTLY_PLAYED,
+    SCOPE_PLAYBACK_POSITION,
+    SCOPE_LIBRARY,
+    "user-library-modify",
+    "user-follow-read",
+    "user-read-playback-state",
+    "user-read-currently-playing",
+    "user-modify-playback-state",
+    "ugc-image-upload",
+];
+
+/// The permissions today's features use. A login without one of these
+/// works, but the feature that needs it is skipped or reduced, with a note.
+pub const USED_SCOPES: &[&str] = &[
     "playlist-read-private",
     "playlist-modify-private",
     "playlist-modify-public",

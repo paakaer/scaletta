@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use scaletta_core::{Authenticator, Config, Paths, SCOPES, TokenStore, UserToken, login, unix_now};
+use scaletta_core::{
+    Authenticator, Config, Paths, SCOPES, TokenStore, USED_SCOPES, UserToken, login, unix_now,
+};
 
 use crate::ui;
 
@@ -17,11 +19,17 @@ pub enum AuthCommand {
 
     /// Show whether you are logged in and for how much longer.
     Status {
-        /// Count it as a failure when the login is missing, expired, or
-        /// expires within this many days. With `--notify`, a scheduled
-        /// check then warns you in time.
+        /// Count it as a failure when the login is missing, expired,
+        /// expires within this many days, or lacks a permission a feature
+        /// uses. With `--notify`, a scheduled check then warns you in time.
         #[arg(long, value_name = "DAYS")]
         fail_within: Option<u64>,
+
+        /// Say only what the login lacks, if anything. `scaletta update`
+        /// asks the newly installed version this, since only that version
+        /// knows which permissions it uses.
+        #[arg(long, hide = true, conflicts_with = "fail_within")]
+        permissions_only: bool,
     },
 
     /// Forget the saved login.
@@ -87,7 +95,19 @@ pub fn run(command: AuthCommand) -> Result<()> {
                 token.login_days_left(unix_now())
             );
         }
-        AuthCommand::Status { fail_within } => {
+        AuthCommand::Status {
+            permissions_only: true,
+            ..
+        } => {
+            // An expired login has to be renewed anyway, which grants
+            // every permission, so only a working login gets advice.
+            if let Some(token) = store.load()?
+                && unix_now() < token.login_expires_at()
+            {
+                print!("{}", permission_lines(&token, "Run"));
+            }
+        }
+        AuthCommand::Status { fail_within, .. } => {
             let token = store.load()?;
             let now = unix_now();
             // Without the app's settings the login can be neither used nor
@@ -116,8 +136,9 @@ pub fn run(command: AuthCommand) -> Result<()> {
 }
 
 /// Says what is wrong with the login if it is missing, over, ends within
-/// `days`, or cannot be used because the app's settings are missing
-/// (`app_problem`). Returns `None` when it has longer than that to run.
+/// `days`, cannot be used because the app's settings are missing
+/// (`app_problem`), or lacks a permission a feature uses. Returns `None`
+/// when it has longer than that to run and nothing is missing.
 fn login_problem(
     token: Option<&UserToken>,
     now: u64,
@@ -134,8 +155,18 @@ fn login_problem(
         return Some(format!("the Spotify login cannot be used: {problem}"));
     }
     let left = token.login_days_left(now);
-    (left <= days).then(|| {
-        format!("the Spotify login ends in {left} days; run `scaletta auth login` before then")
+    if left <= days {
+        return Some(format!(
+            "the Spotify login ends in {left} days; run `scaletta auth login` before then"
+        ));
+    }
+    let missing = token.missing_scopes(USED_SCOPES);
+    (!missing.is_empty()).then(|| {
+        format!(
+            "the Spotify login lacks permissions scaletta uses ({}), so some features are \
+             left out; run `scaletta auth login` once to grant them",
+            missing.join(", ")
+        )
     })
 }
 
@@ -165,20 +196,35 @@ fn status(token: Option<&UserToken>, now: u64, app_problem: Option<&str>) -> Str
         ));
     }
 
-    let missing = token.missing_scopes(SCOPES);
-    if !missing.is_empty() {
-        let first = if app_problem.is_some() {
-            "Then run"
-        } else {
-            "Run"
-        };
-        report.push_str(&format!(
-            "This login lacks permissions scaletta now uses ({}). \
-             {first} `scaletta auth login` to grant them.\n",
-            missing.join(", ")
-        ));
-    }
+    let first = if app_problem.is_some() {
+        "Then run"
+    } else {
+        "Run"
+    };
+    report.push_str(&permission_lines(token, first));
     report
+}
+
+/// What the login lacks, in words, or nothing when it has every permission
+/// scaletta asks for. `first` starts the sentence that says what to run.
+fn permission_lines(token: &UserToken, first: &str) -> String {
+    let used = token.missing_scopes(USED_SCOPES);
+    if !used.is_empty() {
+        format!(
+            "This login lacks permissions scaletta now uses ({}), so the features that need \
+             them are left out. {first} `scaletta auth login` to grant them.\n",
+            used.join(", ")
+        )
+    } else if !token.missing_scopes(SCOPES).is_empty() {
+        format!(
+            "This login is older than scaletta's current list of permissions. Everything \
+             works, but {} `scaletta auth login` once more so that later versions need no new \
+             login.\n",
+            first.to_lowercase()
+        )
+    } else {
+        String::new()
+    }
 }
 
 #[cfg(test)]
@@ -256,6 +302,25 @@ mod tests {
         let report = status(Some(&token(&["user-top-read"])), DAY, None);
         assert!(report.contains("playlist-modify-private"), "{report}");
         assert!(!report.contains("user-top-read"), "{report}");
+
+        let problem = login_problem(Some(&token(&["user-top-read"])), DAY, 7, None).unwrap();
+        assert!(problem.contains("user-library-read"), "{problem}");
+    }
+
+    #[test]
+    fn permissions_only_asked_for_ahead_are_advice_not_a_problem() {
+        let token = token(USED_SCOPES);
+        let report = status(Some(&token), DAY, None);
+        assert!(report.contains("Everything works"), "{report}");
+        assert!(report.contains("run `scaletta auth login`"), "{report}");
+        assert!(!report.contains("ugc-image-upload"), "{report}");
+        assert_eq!(login_problem(Some(&token), DAY, 7, None), None);
+    }
+
+    #[test]
+    fn a_login_with_every_permission_has_nothing_to_report() {
+        assert_eq!(permission_lines(&token(SCOPES), "Run"), "");
+        assert!(permission_lines(&token(USED_SCOPES), "Run").contains("Everything works"));
     }
 
     #[test]
