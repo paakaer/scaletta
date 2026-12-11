@@ -182,6 +182,7 @@ mod tests {
             },
             album: None,
             duration_ms: 1,
+            context_uri: None,
         };
         let mut store = Store::open(&paths.file(HISTORY_FILE)).unwrap();
         store

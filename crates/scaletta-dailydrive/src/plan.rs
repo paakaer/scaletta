@@ -12,6 +12,7 @@ use crate::rotation::{RotationState, rotate};
 use crate::select::{Pools, select_music};
 use crate::source::Source;
 use crate::state::State;
+use crate::usage::{DriveUse, adjust, capacity, measure, remember, scaled};
 
 /// What a run decided to put in the playlist.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +25,12 @@ pub struct Plan {
     pub rotation: Option<RotationState>,
     /// How each show in the rotation stands, and why it is in or out.
     pub rotation_report: Vec<String>,
+    /// How far the user got in the last drives, newest last.
+    pub uses: Vec<DriveUse>,
+    /// How much longer or shorter than the settings this playlist is made.
+    pub length_factor: f64,
+    /// What was learned from the last drive, and the length that follows.
+    pub length_report: Vec<String>,
 }
 
 impl Plan {
@@ -110,6 +117,61 @@ pub fn plan(
     now: u64,
 ) -> Result<Plan> {
     let mut notes = Vec::new();
+
+    // How far the user got last time decides how long this one is.
+    let mut uses = previous.map(|state| state.uses.clone()).unwrap_or_default();
+    let mut length_factor = previous.map_or(1.0, |state| state.length_factor);
+    let mut length_report = Vec::new();
+    if let Some(previous) = previous
+        && settings.adapt_length
+        && source.knows_finished_episodes()
+        && !previous.item_uris.is_empty()
+    {
+        let playlist_uri = format!(
+            "spotify:playlist:{}",
+            spotify_id(&settings.playlist, "playlist")?
+        );
+        let used = measure(
+            source,
+            &previous.item_uris,
+            previous.music_chosen_at,
+            &playlist_uri,
+            market,
+        )?;
+        length_report.push(if used.reached == 0 {
+            "Nothing from the last drive was played, so its length is kept.".to_string()
+        } else {
+            format!(
+                "Last drive: you got to item {} of {}, with {} episode(s) heard.",
+                used.reached, used.items, used.episodes_heard
+            )
+        });
+        uses = remember(uses, used);
+        length_factor = adjust(length_factor, &uses);
+    }
+    let mut effective = settings.clone();
+    if settings.adapt_length {
+        effective.songs = scaled(settings.songs, length_factor, 1);
+        if let Some(rotation) = &mut effective.rotation {
+            let minutes = usize::try_from(rotation.minutes).unwrap_or(usize::MAX);
+            rotation.minutes = u32::try_from(scaled(minutes, length_factor, 5)).unwrap_or(u32::MAX);
+        }
+        if (length_factor - 1.0).abs() > 1e-9 {
+            let podcast_minutes = effective
+                .rotation
+                .as_ref()
+                .map(|rotation| format!(" and {} minutes of podcasts", rotation.minutes))
+                .unwrap_or_default();
+            length_report.push(format!(
+                "From how far you get, this drive has {} songs{podcast_minutes} ({:.0}% of \
+                 your settings).",
+                effective.songs,
+                length_factor * 100.0
+            ));
+        }
+    }
+    let settings = &effective;
+
     let (pinned, mut episodes) = gather_episodes(source, settings, market, &mut notes)?;
 
     let mut rotation = None;
@@ -122,6 +184,7 @@ pub fn plan(
             &listed_shows(settings)?,
             previous.and_then(|state| state.rotation.as_ref()),
             today,
+            capacity(&uses),
             market,
         )?;
         add_new(&mut episodes, &pinned, &outcome.state.episodes);
@@ -140,6 +203,9 @@ pub fn plan(
         notes,
         rotation,
         rotation_report,
+        uses,
+        length_factor,
+        length_report,
     })
 }
 
@@ -205,6 +271,9 @@ pub fn refresh_podcasts(
         notes,
         rotation: previous.rotation.clone(),
         rotation_report: Vec::new(),
+        uses: previous.uses.clone(),
+        length_factor: previous.length_factor,
+        length_report: Vec::new(),
     }))
 }
 
@@ -447,12 +516,137 @@ mod tests {
         /// The day (since 1970) every show's newest episode came out. Without
         /// it, episodes have no release date.
         newest_day: Option<i64>,
+        /// What Spotify lists as recently played.
+        plays: Vec<scaletta_core::Play>,
+        /// Episodes the user got 10 minutes into, read one by one.
+        started: Vec<&'static str>,
     }
 
     const EPISODES_PER_SHOW: usize = 120;
     /// The time of every planned run: 10 December 2026, at noon.
     const NOW: u64 = 1_796_904_000;
     const TODAY: i64 = 20_797;
+
+    /// A play of `uri` from `context`, `minutes` after the last drive was
+    /// written (at `NOW` minus a day).
+    fn play(uri: &str, context: &str, minutes: i64) -> scaletta_core::Play {
+        let written_ms = (i64::try_from(NOW).unwrap() - 86_400) * 1000;
+        let at = written_ms + minutes * 60_000;
+        let (year, month, day) = scaletta_core::civil_from_days(at.div_euclid(86_400_000));
+        let seconds = at.rem_euclid(86_400_000) / 1000;
+        scaletta_core::Play {
+            played_at: format!(
+                "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            ),
+            track: Track {
+                uri: uri.to_string(),
+                name: uri.to_string(),
+                artists: vec![],
+                isrc: None,
+            },
+            album: None,
+            duration_ms: 1,
+            context_uri: Some(context.to_string()),
+        }
+    }
+
+    /// Yesterday's drive: an episode, nine songs.
+    fn yesterday() -> State {
+        let mut state = state_with(&[]);
+        state.music_chosen_at = NOW - 86_400;
+        state.item_uris = std::iter::once("spotify:episode:y".to_string())
+            .chain((1..=9).map(|n| format!("song{n}")))
+            .collect();
+        state
+    }
+
+    #[test]
+    fn the_playlist_shrinks_when_the_user_stops_early() {
+        let here = format!("spotify:playlist:{PLAYLIST}");
+        let mut spotify = FakeSpotify {
+            top_tracks_available: 100,
+            started: vec!["spotify:episode:y"],
+            plays: vec![
+                play("song2", &here, 40),
+                play("song1", &here, 35),
+                // Not from this playlist, or before it was written: ignored.
+                play("song8", "spotify:playlist:other", 50),
+                play("song9", &here, -10),
+            ],
+            ..listener(&[])
+        };
+        let settings = parse(&format!("playlist = \"{PLAYLIST}\"\nshuffle = false")).unwrap();
+        let result = plan(
+            &mut spotify,
+            &settings,
+            None,
+            &mut Rng::with_seed(1),
+            Some(&yesterday()),
+            NOW,
+        )
+        .unwrap();
+
+        // Got to item 3 of 10: well short, so down to half (the least).
+        assert_eq!(result.uses.len(), 1);
+        assert_eq!(result.uses[0].reached, 3);
+        assert_eq!(result.uses[0].episodes_heard, 1);
+        assert_eq!(result.length_factor, 0.5);
+        assert_eq!(result.track_count(), 10);
+        let report = result.length_report.join("\n");
+        assert!(report.contains("you got to item 3 of 10"), "{report}");
+        assert!(report.contains("10 songs"), "{report}");
+
+        // Written to the state, and kept by a refresh.
+        let state = State::after_full_run(&result, NOW);
+        assert_eq!(state.length_factor, 0.5);
+        assert_eq!(state.item_uris.len(), result.items.len());
+    }
+
+    #[test]
+    fn the_length_is_left_alone_without_a_login_or_when_switched_off() {
+        let mut spotify = FakeSpotify {
+            top_tracks_available: 100,
+            ..FakeSpotify::default()
+        };
+        let mut previous = yesterday();
+        previous.length_factor = 1.5;
+        let settings = parse(&format!("playlist = \"{PLAYLIST}\"\nsongs = 10")).unwrap();
+        let result = plan(
+            &mut spotify,
+            &settings,
+            None,
+            &mut Rng::with_seed(1),
+            Some(&previous),
+            NOW,
+        )
+        .unwrap();
+        // No login: nothing measured, but the length learned so far holds.
+        assert!(!spotify.calls.contains(&"recently played".to_string()));
+        assert_eq!(result.track_count(), 15);
+
+        let mut spotify = FakeSpotify {
+            top_tracks_available: 100,
+            ..listener(&[])
+        };
+        let settings = parse(&format!(
+            "playlist = \"{PLAYLIST}\"\nsongs = 10\nadapt_length = false"
+        ))
+        .unwrap();
+        let result = plan(
+            &mut spotify,
+            &settings,
+            None,
+            &mut Rng::with_seed(1),
+            Some(&previous),
+            NOW,
+        )
+        .unwrap();
+        assert!(!spotify.calls.contains(&"recently played".to_string()));
+        assert_eq!(result.track_count(), 10);
+    }
 
     #[test]
     fn the_test_clock_is_on_the_day_it_says() {
@@ -533,6 +727,22 @@ mod tests {
 
         fn knows_finished_episodes(&self) -> bool {
             self.knows_finished
+        }
+
+        fn episode(&mut self, uri: &str, _: Option<&str>) -> scaletta_core::Result<Episode> {
+            self.calls.push(format!("episode {uri}"));
+            let started = self.started.contains(&uri);
+            Ok(Episode {
+                uri: uri.to_string(),
+                duration_ms: 30 * 60 * 1000,
+                resume_position_ms: if started { 10 * 60 * 1000 } else { 0 },
+                ..Episode::default()
+            })
+        }
+
+        fn recently_played(&mut self) -> scaletta_core::Result<Vec<scaletta_core::Play>> {
+            self.calls.push("recently played".to_string());
+            Ok(self.plays.clone())
         }
 
         fn followed_shows(&mut self) -> scaletta_core::Result<Vec<Show>> {
@@ -1006,6 +1216,9 @@ mod tests {
             updated_at: 100,
             music_chosen_at: 100,
             rotation: None,
+            item_uris: Vec::new(),
+            uses: Vec::new(),
+            length_factor: 1.0,
         }
     }
 

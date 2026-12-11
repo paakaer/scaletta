@@ -123,22 +123,21 @@ impl SpotifyClient {
             .items
             .into_iter()
             .flatten()
-            .map(|episode| Episode {
-                uri: episode.uri,
-                name: episode.name,
-                show: show.name.clone(),
-                finished: episode
-                    .resume_point
-                    .as_ref()
-                    .is_some_and(|point| point.fully_played),
-                duration_ms: episode.duration_ms.unwrap_or(0),
-                released_day: episode.release_date.as_deref().and_then(parse_date_days),
-                resume_position_ms: episode
-                    .resume_point
-                    .and_then(|point| point.resume_position_ms)
-                    .unwrap_or(0),
-            })
+            .map(|episode| episode.into_episode(&show.name))
             .collect())
+    }
+
+    /// One episode, with how far the user got in it. `episode` may be an
+    /// ID, a share link or a URI.
+    pub fn episode(&mut self, episode: &str, market: Option<&str>) -> Result<Episode> {
+        let id = spotify_id(episode, "episode")?;
+        let found: ApiEpisode = self.get(&format!("/episodes/{id}"), &market_query(market))?;
+        let show = found
+            .show
+            .as_ref()
+            .map(|show| show.name.clone())
+            .unwrap_or_default();
+        Ok(found.into_episode(&show))
     }
 
     /// Whether Spotify will say which episodes this client's user has
@@ -592,6 +591,34 @@ struct ApiEpisode {
     /// `2026-12-08`, or only the month or year when that is all Spotify knows.
     #[serde(default)]
     release_date: Option<String>,
+    /// Given when an episode is read by itself.
+    #[serde(default)]
+    show: Option<ApiShowName>,
+}
+
+#[derive(Deserialize)]
+struct ApiShowName {
+    name: String,
+}
+
+impl ApiEpisode {
+    fn into_episode(self, show: &str) -> Episode {
+        Episode {
+            uri: self.uri,
+            name: self.name,
+            show: show.to_string(),
+            finished: self
+                .resume_point
+                .as_ref()
+                .is_some_and(|point| point.fully_played),
+            duration_ms: self.duration_ms.unwrap_or(0),
+            released_day: self.release_date.as_deref().and_then(parse_date_days),
+            resume_position_ms: self
+                .resume_point
+                .and_then(|point| point.resume_position_ms)
+                .unwrap_or(0),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -650,12 +677,22 @@ struct ApiAlbum {
 struct ApiPlay {
     played_at: String,
     track: Option<ApiTrack>,
+    #[serde(default)]
+    context: Option<ApiContext>,
+}
+
+/// Where something was played from.
+#[derive(Deserialize)]
+struct ApiContext {
+    #[serde(default)]
+    uri: Option<String>,
 }
 
 impl ApiPlay {
     fn into_play(self) -> Option<Play> {
         let track = self.track?;
         Some(Play {
+            context_uri: self.context.and_then(|context| context.uri),
             played_at: self.played_at,
             album: track.album.as_ref().map(|album| album.name.clone()),
             duration_ms: track.duration_ms.unwrap_or(0),
@@ -948,6 +985,27 @@ mod tests {
     }
 
     #[test]
+    fn reads_one_episode_with_how_far_the_user_got() {
+        let mut fx = user();
+        let mock = fx
+            .server
+            .mock("GET", "/episodes/abc")
+            .with_body(
+                r#"{"uri":"spotify:episode:abc","name":"Monday","duration_ms":600000,
+                    "release_date":"2026-12-07","show":{"name":"Start"},
+                    "resume_point":{"fully_played":false,"resume_position_ms":420000}}"#,
+            )
+            .create();
+
+        let episode = fx.client.episode("spotify:episode:abc", None).unwrap();
+
+        mock.assert();
+        assert_eq!(episode.show, "Start");
+        assert_eq!(episode.resume_position_ms, 420_000);
+        assert_eq!(episode.duration_ms, 600_000);
+    }
+
+    #[test]
     fn recently_played_returns_plays_newest_first() {
         let mut fx = user();
         let mock = fx
@@ -962,6 +1020,7 @@ mod tests {
                               "duration_ms":201000,"album":{"name":"The Album"},
                               "artists":[{"name":"One"},{"name":"Two"}]}},
                     {"played_at":"2026-12-08T19:00:00Z",
+                     "context":{"type":"playlist","uri":"spotify:playlist:p"},
                      "track":{"uri":"spotify:track:a","name":"Older","artists":[]}},
                     {"played_at":"2026-12-08T18:00:00Z","track":null}
                 ],"next":null,"cursors":{"after":"1","before":"2"},"limit":50}"#,
@@ -980,6 +1039,8 @@ mod tests {
         assert_eq!(plays[0].duration_ms, 201_000);
         assert_eq!(plays[1].album, None);
         assert_eq!(plays[1].duration_ms, 0);
+        assert_eq!(plays[0].context_uri, None);
+        assert_eq!(plays[1].context_uri.as_deref(), Some("spotify:playlist:p"));
     }
 
     #[test]

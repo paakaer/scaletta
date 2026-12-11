@@ -4,10 +4,12 @@
 //! Spotify does not say when someone listened to an episode, only how far
 //! they got. So the rotation looks at each show's recent episodes and scores
 //! the show by how much of them was heard. Once a week the shows are ranked
-//! by that score and put in tiers: the best 5 in tier A, the next 7 in B,
-//! the next 10 in C, and the rest in D (the sizes are settings). Each tier
-//! has its pace: A every day, B every 2 days, C every 4, D once a week, as
-//! long as there is a fresh episode the user has not heard.
+//! by that score and put in tiers A, B, C... Tier A holds about as many
+//! shows as episodes the user gets through in a drive; each tier after it
+//! is half as big again and plays half as often (every 1, 2, 4, 8 days...),
+//! until every show has a tier. So a heavy listener has bigger tiers, and
+//! each show plays more often. A show plays when its tier is due and it has
+//! a fresh episode the user has not heard. Fixed tiers can be set instead.
 //!
 //! The episodes put in the drive teach it too: an offered episode left
 //! untouched counts against its show, and two in a row move it down a tier
@@ -100,6 +102,89 @@ pub struct ShowMemory {
 /// A tier: 0 is A, the most listened to.
 pub type Tier = u8;
 
+/// Episodes a drive is taken to hold before anything is known.
+const DEFAULT_CAPACITY: f64 = 3.0;
+/// How much bigger each tier is than the one before.
+const TIER_GROWTH: f64 = 1.5;
+/// The most tiers there can be: A to Y, and Z for the rest.
+const MAX_TIERS: usize = 25;
+
+/// The tiers in use: how many shows go in each, and how often each plays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    /// Sizes of the tiers from A on. The shows past them all make one more
+    /// tier.
+    pub sizes: Vec<usize>,
+    /// How often each tier plays, in days: one more than `sizes`.
+    pub every_days: Vec<i64>,
+}
+
+impl Layout {
+    /// The tiers for `shows` shows. Fixed ones when the settings give them;
+    /// otherwise tier A holds about `capacity` shows (the episodes the user
+    /// gets through in a drive), each next tier is half as big again and
+    /// plays half as often, until every show has a tier.
+    pub fn new(settings: &RotationConfig, capacity: Option<f64>, shows: usize) -> Layout {
+        if let (Some(sizes), Some(every_days)) = (&settings.tiers, &settings.every_days) {
+            return Layout {
+                sizes: sizes.clone(),
+                every_days: every_days.clone(),
+            };
+        }
+        let first = capacity
+            .unwrap_or(DEFAULT_CAPACITY)
+            .round()
+            .clamp(1.0, 100.0);
+        let mut sizes = Vec::new();
+        let mut every_days = Vec::new();
+        let mut placed = 0;
+        let mut size = first;
+        let mut every: i64 = 1;
+        loop {
+            // `size` is between 1 and a few thousand, so the cast is exact.
+            let whole = size.round() as usize;
+            every_days.push(every);
+            if placed + whole >= shows || sizes.len() + 1 == MAX_TIERS {
+                return Layout { sizes, every_days };
+            }
+            sizes.push(whole);
+            placed += whole;
+            size *= TIER_GROWTH;
+            every = (every * 2).min(64);
+        }
+    }
+
+    /// The tier of the shows past all the sized ones.
+    pub fn last_tier(&self) -> Tier {
+        Tier::try_from(self.sizes.len()).unwrap_or(Tier::MAX)
+    }
+
+    /// How often a tier plays, in days.
+    pub fn every_days_for(&self, tier: Tier) -> i64 {
+        let index = usize::from(tier).min(self.every_days.len().saturating_sub(1));
+        self.every_days.get(index).copied().unwrap_or(1)
+    }
+
+    /// The tiers in words, for the run's report.
+    pub fn describe(&self) -> String {
+        let mut parts = Vec::new();
+        for (tier, every) in self.every_days.iter().enumerate() {
+            let letter = tier_letter(Tier::try_from(tier).unwrap_or(Tier::MAX));
+            let size = match self.sizes.get(tier) {
+                Some(size) => format!("{size} shows"),
+                None => "the rest".to_string(),
+            };
+            let pace = if *every == 1 {
+                "every day".to_string()
+            } else {
+                format!("every {every} days")
+            };
+            parts.push(format!("{letter}: {size}, {pace}"));
+        }
+        parts.join("; ")
+    }
+}
+
 /// The letter of a tier: `A` for 0.
 pub fn tier_letter(tier: Tier) -> char {
     char::from(b'A' + tier.min(25))
@@ -116,13 +201,13 @@ pub struct Rotation {
 
 /// How much of an episode the user got through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Heard {
+pub(crate) enum Heard {
     Fully,
     Sampled,
     Untouched,
 }
 
-fn heard(episode: &Episode) -> Heard {
+pub(crate) fn heard(episode: &Episode) -> Heard {
     // Spotify's `fully_played` flag is not always right when episodes are
     // read a page at a time, so the position counts as well.
     let near_end = episode.duration_ms > 0
@@ -204,12 +289,16 @@ struct Looked {
 /// `listed` are the IDs of the shows the settings list one by one; they are
 /// in the drive anyway, so the rotation leaves them alone. `today` is the
 /// day, counted from 1970.
+///
+/// `capacity` is how many episodes the user gets through in a drive, when
+/// known; the tiers are sized from it.
 pub fn rotate(
     source: &mut impl Source,
     settings: &RotationConfig,
     listed: &[String],
     previous: Option<&RotationState>,
     today: i64,
+    capacity: Option<f64>,
     market: Option<&str>,
 ) -> Result<Rotation> {
     if !source.knows_finished_episodes() {
@@ -272,14 +361,16 @@ pub fn rotate(
         show.memory.offered = None;
     }
 
-    let last_tier = settings.last_tier();
+    let layout = Layout::new(settings, capacity, looked.len());
+    let last_tier = layout.last_tier();
     let ranked_day = match previous.ranked_day {
         Some(day) if today - day < RANKING_DAYS => day,
         _ => {
-            rank(&mut looked, &settings.tiers);
+            rank(&mut looked, &layout.sizes);
             report.push(format!(
-                "Tiers updated today from how much you heard; the next update is in \
-                 {RANKING_DAYS} days."
+                "Tiers updated today from how much you heard ({}); the next update is in \
+                 {RANKING_DAYS} days.",
+                layout.describe()
             ));
             today
         }
@@ -287,7 +378,7 @@ pub fn rotate(
     for show in &mut looked {
         // A show followed since the last ranking waits in the last tier.
         show.tier = show.memory.tier.unwrap_or(last_tier).min(last_tier);
-        settle_tier(show, settings, today);
+        settle_tier(show, settings, &layout, today);
     }
 
     let budget_ms = u64::from(settings.minutes) * 60_000;
@@ -473,20 +564,20 @@ fn score_of(show: &Looked) -> f64 {
 
 /// Applies the rules that keep a show out today: skipped offers, its tier's
 /// pace, and episodes too long for a show outside tier A.
-fn settle_tier(show: &mut Looked, settings: &RotationConfig, today: i64) {
+fn settle_tier(show: &mut Looked, settings: &RotationConfig, layout: &Layout, today: i64) {
     if show.memory.ignored_offers >= IGNORED_LIMIT {
         if show.memory.discovered {
             show.memory.dropped = true;
             show.left_out = Some("its episodes were skipped; it will not be tried again".into());
             return;
         }
-        show.tier = (show.tier + 1).min(settings.last_tier());
+        show.tier = (show.tier + 1).min(layout.last_tier());
     }
     let Some(episode) = &show.episode else {
         show.left_out = Some("nothing new and unheard".to_string());
         return;
     };
-    let every = settings.every_days_for(show.tier);
+    let every = layout.every_days_for(show.tier);
     if let Some(days) = show.memory.last_included_day.map(|day| today - day)
         && days < every
     {
@@ -675,6 +766,14 @@ mod tests {
             !self.no_login
         }
 
+        fn episode(&mut self, _: &str, _: Option<&str>) -> scaletta_core::Result<Episode> {
+            unreachable!("the rotation reads whole shows")
+        }
+
+        fn recently_played(&mut self) -> scaletta_core::Result<Vec<scaletta_core::Play>> {
+            unreachable!("the rotation does not read plays")
+        }
+
         fn followed_shows(&mut self) -> scaletta_core::Result<Vec<Show>> {
             self.calls.push("followed".to_string());
             Ok(self.followed.iter().map(|(show, _)| show.clone()).collect())
@@ -755,7 +854,7 @@ mod tests {
         settings: &RotationConfig,
         previous: Option<&RotationState>,
     ) -> Rotation {
-        rotate(fake, settings, &[], previous, today(), None).unwrap()
+        rotate(fake, settings, &[], previous, today(), None, None).unwrap()
     }
 
     fn chosen(rotation: &Rotation) -> Vec<&str> {
@@ -905,8 +1004,8 @@ mod tests {
     /// A every day, B every 2 days, C every 4.
     fn small_tiers() -> RotationConfig {
         RotationConfig {
-            tiers: vec![1, 2],
-            every_days: vec![1, 2, 4],
+            tiers: Some(vec![1, 2]),
+            every_days: Some(vec![1, 2, 4]),
             minutes: 600,
             ..settings()
         }
@@ -956,28 +1055,55 @@ mod tests {
     }
 
     #[test]
-    fn the_default_tiers_hold_5_7_and_10_and_the_rest() {
-        let mut fake = Fake {
-            followed: (0..25)
-                .map(|n| {
-                    let id = format!("show{n:02}");
-                    let heard = 9 - (n * 9 / 25);
-                    (show(&id, "", "it"), episodes(&id, 1, heard, 1))
-                })
-                .collect(),
-            ..Fake::default()
+    fn tiers_grow_with_how_much_the_user_listens() {
+        let layout = |capacity: Option<f64>, shows: usize| {
+            let layout = Layout::new(&settings(), capacity, shows);
+            (layout.sizes, layout.every_days)
         };
-        let rotation = run(&mut fake, &settings(), None);
-        let count = |letter: char| {
-            tiers(&rotation)
-                .iter()
-                .filter(|(_, t)| *t == letter)
-                .count()
-        };
+        // A light listener: small tiers, and the last plays once a month.
         assert_eq!(
-            [count('A'), count('B'), count('C'), count('D')],
-            [5, 7, 10, 3]
+            layout(Some(2.0), 33),
+            (vec![2, 3, 5, 7, 10], vec![1, 2, 4, 8, 16, 32])
         );
+        // A heavy listener: big tiers, so every show plays at least every 4 days.
+        assert_eq!(layout(Some(8.0), 33), (vec![8, 12], vec![1, 2, 4]));
+        // Nothing known yet: three a drive.
+        assert_eq!(layout(None, 10), (vec![3, 5], vec![1, 2, 4]));
+        // Fewer shows than a drive holds: one tier, every day.
+        assert_eq!(layout(Some(6.0), 4), (vec![], vec![1]));
+    }
+
+    #[test]
+    fn fixed_tiers_in_the_settings_win() {
+        let layout = Layout::new(&small_tiers(), Some(9.0), 100);
+        assert_eq!(layout.sizes, [1, 2]);
+        assert_eq!(layout.last_tier(), 2);
+        assert_eq!(layout.every_days_for(9), 4);
+        assert_eq!(
+            layout.describe(),
+            "A: 1 shows, every day; B: 2 shows, every 2 days; C: the rest, every 4 days"
+        );
+    }
+
+    #[test]
+    fn the_rotation_sizes_its_tiers_from_the_capacity() {
+        let settings = RotationConfig {
+            minutes: 600,
+            ..settings()
+        };
+        let rotation = rotate(
+            &mut five_shows(),
+            &settings,
+            &[],
+            None,
+            today(),
+            Some(1.0),
+            None,
+        )
+        .unwrap();
+        // One a drive: A 1, B 2, C the rest, as with `small_tiers`.
+        let letters: Vec<char> = tiers(&rotation).into_iter().map(|(_, t)| t).collect();
+        assert_eq!(letters, ['C', 'C', 'B', 'B', 'A']);
     }
 
     #[test]
@@ -1069,8 +1195,8 @@ mod tests {
             ..Fake::default()
         };
         let settings = RotationConfig {
-            tiers: vec![1],
-            every_days: vec![1, 1],
+            tiers: Some(vec![1]),
+            every_days: Some(vec![1, 1]),
             minutes: 120,
             ..settings()
         };
@@ -1099,7 +1225,7 @@ mod tests {
                 ..ShowMemory::default()
             },
         )]);
-        let rotation = run(&mut fake, &settings(), Some(&previous));
+        let rotation = run(&mut fake, &small_tiers(), Some(&previous));
         // Now in tier B, which plays every 2 days.
         assert!(chosen(&rotation).is_empty());
     }
@@ -1124,6 +1250,7 @@ mod tests {
             None,
             today(),
             None,
+            None,
         )
         .unwrap();
         assert_eq!(chosen(&rotation), ["free/e0"]);
@@ -1136,7 +1263,7 @@ mod tests {
             no_login: true,
             ..Fake::default()
         };
-        let error = rotate(&mut fake, &settings(), &[], None, today(), None).unwrap_err();
+        let error = rotate(&mut fake, &settings(), &[], None, today(), None, None).unwrap_err();
         assert!(matches!(error, Error::RotationNeedsLogin));
         assert!(fake.calls.is_empty());
     }

@@ -25,6 +25,7 @@ mod rotation;
 mod select;
 mod source;
 mod state;
+mod usage;
 
 pub use config::{
     AlternateConfig, DailyDriveConfig, EpisodeMode, MusicConfig, PodcastConfig, RotationConfig,
@@ -34,10 +35,11 @@ pub use error::{Error, Result};
 pub use mix::mix;
 pub use pattern::{MixPattern, PatternError, Slot};
 pub use plan::{Plan, Refresh, plan, refresh_podcasts};
-pub use rotation::{Rotation, RotationState, ShowMemory, Tier, rotate, tier_letter};
+pub use rotation::{Layout, Rotation, RotationState, ShowMemory, Tier, rotate, tier_letter};
 pub use select::{Pools, apportion, select_music};
 pub use source::Source;
 pub use state::{State, StateStore};
+pub use usage::{DriveUse, adjust, capacity, measure};
 
 /// The random number generator used for shuffling, re-exported so callers
 /// do not need their own dependency on it.
