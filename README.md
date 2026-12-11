@@ -159,9 +159,9 @@ Setup asks a few questions and writes the settings file for you. It:
 
 1. asks for your Spotify app's client ID and secret, and checks them with Spotify;
 2. logs you in through the browser;
-3. sets up Daily Drive: it can create the playlist, lists the podcasts you follow on
-   Spotify so you can pick from them, finds any other podcast by name, and asks about
-   the music;
+3. sets up Daily Drive: it can create the playlist, lets the podcasts you follow on
+   Spotify [take turns](#let-the-podcasts-you-follow-take-turns) or lets you pick from
+   them, finds any other podcast by name, and asks about the music;
 4. sets up alerts and sends a test message.
 
 Every step after the first can be skipped. You still have to create the Spotify app
@@ -298,7 +298,7 @@ one episode per show, in the pattern `PMMMM`.
 | `podcasts`: `pinned` | Put it at the top, before the pattern starts. | `false` |
 | `podcasts`: `name` | What to call the show. | looked up |
 | `podcasts`: `mode` | Which episodes to take; see [Choosing episodes](#choosing-episodes). | `newest` |
-| `music.top_tracks` | How many of your most played tracks to choose from; `0` is off. | `30` |
+| `music.top_tracks` | How many of your most played tracks to choose from; `0` is off. Never fewer than `songs`. | `30` |
 | `music.top_tracks_range` | `short`, `medium` or `long`. | `short` |
 | `music.playlists` | Playlists to take songs from. | none |
 | `music.genres` | Genres to discover music from. | none |
