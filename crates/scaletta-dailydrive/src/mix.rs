@@ -4,10 +4,13 @@ use crate::pattern::{MixPattern, Slot};
 
 /// Decides the order of a Daily Drive playlist.
 ///
-/// `pinned` episodes come first, in the order given (a news briefing, say).
-/// After that the pattern is followed slot by slot, taking the next episode
-/// for `P` and the next track for `M`, and starting over when it ends. As
-/// soon as one kind runs out, everything left of the other kind is appended.
+/// The pattern is followed slot by slot, taking the next episode for `P`
+/// and the next track for `M`, and starting over when it ends. `pinned`
+/// episodes (a news briefing, say) take the first `P` slots, in the order
+/// given, and the other episodes the slots after them. Pinned episodes used
+/// to stand together before the pattern started, which put several
+/// episodes in a row at the top of the playlist. As soon as one kind runs
+/// out, everything left of the other kind is appended.
 ///
 /// Every input item appears exactly once in the result, and items of the
 /// same kind keep the order they were given in.
@@ -18,11 +21,10 @@ pub fn mix(
     pattern: &MixPattern,
 ) -> Vec<Item> {
     let mut playlist = Vec::with_capacity(pinned.len() + episodes.len() + tracks.len());
-    playlist.extend(pinned.into_iter().map(Item::from));
-
-    let mut episodes = episodes.into_iter().peekable();
+    // `chain` joins two iterators end to end, like walking one array and
+    // then the next: pinned episodes are handed out first.
+    let mut episodes = pinned.into_iter().chain(episodes).peekable();
     let mut tracks = tracks.into_iter().peekable();
-
     for slot in pattern.slots().iter().cycle() {
         if episodes.peek().is_none() || tracks.peek().is_none() {
             break;
@@ -33,7 +35,6 @@ pub fn mix(
         };
         playlist.extend(next);
     }
-
     // At most one of these still has items.
     playlist.extend(episodes.map(Item::from));
     playlist.extend(tracks.map(Item::from));
@@ -106,8 +107,10 @@ mod tests {
     }
 
     #[test]
-    fn pinned_episodes_come_before_the_pattern() {
-        assert_eq!(order(2, 1, 3, "PMM"), "n1 n2 e1 t1 t2 t3");
+    fn pinned_episodes_take_the_first_podcast_slots() {
+        assert_eq!(order(2, 1, 6, "PMM"), "n1 t1 t2 n2 t3 t4 e1 t5 t6");
+        // A pattern that starts with music keeps doing so.
+        assert_eq!(order(1, 1, 4, "MMP"), "t1 t2 n1 t3 t4 e1");
     }
 
     #[test]
@@ -140,7 +143,8 @@ mod tests {
 
                     let case =
                         format!("{pattern} with {episode_count} episodes, {track_count} tracks");
-                    assert_eq!(uris.first(), Some(&"n1"), "{case}");
+                    let first_episode = uris.iter().find(|uri| !uri.starts_with('t'));
+                    assert_eq!(first_episode, Some(&"n1"), "{case}");
                     assert_eq!(kind('e'), expected('e', episode_count), "{case}");
                     assert_eq!(kind('t'), expected('t', track_count), "{case}");
                     assert_eq!(uris.len(), 1 + episode_count + track_count, "{case}");

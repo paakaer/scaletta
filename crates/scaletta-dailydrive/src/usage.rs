@@ -42,7 +42,7 @@ const FACTOR_MIN: f64 = 0.5;
 const FACTOR_MAX: f64 = 2.0;
 
 /// How far the user got in one drive.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DriveUse {
     /// The day the drive was written, counted from 1970.
     pub day: i64,
@@ -52,6 +52,10 @@ pub struct DriveUse {
     pub reached: usize,
     /// How many of its episodes were heard, at least in part.
     pub episodes_heard: usize,
+    /// The length factor the drive was made with. Absent in files written
+    /// before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub factor: Option<f64>,
 }
 
 impl DriveUse {
@@ -67,12 +71,13 @@ impl DriveUse {
 /// Checks how far the user got in the playlist the last run wrote.
 ///
 /// `items` are its URIs in playlist order, `written_at` when it was written
-/// (seconds since 1970) and `playlist_uri` the playlist as
-/// `spotify:playlist:<id>`.
+/// (seconds since 1970), `factor` the length factor it was made with and
+/// `playlist_uri` the playlist as `spotify:playlist:<id>`.
 pub fn measure(
     source: &mut impl Source,
     items: &[String],
     written_at: u64,
+    factor: f64,
     playlist_uri: &str,
     market: Option<&str>,
 ) -> Result<DriveUse> {
@@ -105,6 +110,7 @@ pub fn measure(
         items: items.len(),
         reached,
         episodes_heard,
+        factor: Some(factor),
     })
 }
 
@@ -119,6 +125,12 @@ pub fn remember(mut uses: Vec<DriveUse>, new: DriveUse) -> Vec<DriveUse> {
 
 /// The new length factor, from the last drives that were listened to. Days
 /// nothing was heard do not count.
+///
+/// The length follows how much of the settings' length the user actually
+/// got through: each drive's share reached times the factor it was made
+/// with. This used to scale the current factor by the share instead, so a
+/// short drive cut the length again on each of the next three runs.
+/// `factor` stands in for drives that do not say what they were made with.
 pub fn adjust(factor: f64, uses: &[DriveUse]) -> f64 {
     let recent: Vec<&DriveUse> = uses
         .iter()
@@ -129,11 +141,17 @@ pub fn adjust(factor: f64, uses: &[DriveUse]) -> f64 {
     if recent.is_empty() {
         return factor;
     }
-    let share = recent.iter().map(|drive| drive.share()).sum::<f64>() / recent.len() as f64;
+    let count = recent.len() as f64;
+    let share = recent.iter().map(|drive| drive.share()).sum::<f64>() / count;
+    let got_through = recent
+        .iter()
+        .map(|drive| drive.share() * drive.factor.unwrap_or(factor))
+        .sum::<f64>()
+        / count;
     let adjusted = if share >= GROW_FROM {
-        factor * GROW_BY
+        got_through * GROW_BY
     } else if share < SHRINK_BELOW {
-        factor * share * ROOM
+        got_through * ROOM
     } else {
         factor
     };
@@ -174,12 +192,13 @@ mod tests {
             items,
             reached,
             episodes_heard: episodes,
+            factor: None,
         }
     }
 
     #[test]
     fn grows_when_the_end_is_reached_and_shrinks_when_it_is_not() {
-        let full = [drive(1, 30, 30, 4), drive(2, 30, 28, 4)];
+        let full = [drive(1, 30, 30, 4), drive(2, 30, 30, 4)];
         assert!((adjust(1.0, &full) - 1.15).abs() < 1e-9);
 
         // 20 of 30 three days running: down to 2/3, plus 10% room.
@@ -195,13 +214,33 @@ mod tests {
     }
 
     #[test]
+    fn a_short_drive_shortens_the_next_ones_once() {
+        // One drive made at full length, stopped at 15 of 30.
+        let mut short = drive(1, 30, 15, 2);
+        short.factor = Some(1.0);
+        let first = adjust(1.0, std::slice::from_ref(&short));
+        assert!((first - 0.55).abs() < 1e-9, "{first}");
+        // The next runs see the same drive again: the length holds instead
+        // of halving again.
+        assert!((adjust(first, std::slice::from_ref(&short)) - first).abs() < 1e-9);
+
+        // The shorter drives are then got through: the length grows again.
+        let whole = |day| DriveUse {
+            factor: Some(first),
+            ..drive(day, 17, 17, 1)
+        };
+        let after = adjust(first, &[short, whole(2), whole(3), whole(4)]);
+        assert!((after - first * 1.15).abs() < 1e-9, "{after}");
+    }
+
+    #[test]
     fn days_off_do_not_count_and_only_the_last_three_drives_do() {
         let uses = [
             drive(1, 30, 10, 1),
             drive(2, 30, 30, 3),
             drive(3, 30, 30, 3),
             drive(4, 30, 0, 0),
-            drive(5, 30, 29, 3),
+            drive(5, 30, 30, 3),
         ];
         assert!((adjust(1.0, &uses) - 1.15).abs() < 1e-9);
         assert_eq!(adjust(1.0, &[drive(1, 30, 0, 0)]), 1.0);

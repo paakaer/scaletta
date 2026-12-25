@@ -49,6 +49,11 @@ const IGNORED_LIMIT: u8 = 2;
 const PUBLISHERS_SEARCHED: usize = 3;
 /// How many discovered shows are looked at before giving up for the day.
 const DISCOVERY_LOOKUPS: usize = 3;
+/// How many episodes of one show are read one by one, to make sure they
+/// were not heard, before the show sits the day out.
+const CONFIRM_TRIES: usize = 3;
+/// How many episodes found heard that way each show remembers.
+const HEARD_KEPT: usize = 10;
 /// Assumed length of an episode Spotify gave no length for.
 const UNKNOWN_LENGTH_MS: u64 = 30 * 60 * 1000;
 
@@ -102,6 +107,11 @@ pub struct ShowMemory {
     /// a show that was not around then.
     #[serde(default)]
     pub tier: Option<u8>,
+    /// Episodes that looked unheard in the show's episode list but were
+    /// heard when read one by one, newest last. The list keeps saying
+    /// otherwise, so they are remembered and not offered again.
+    #[serde(default)]
+    pub heard: Vec<String>,
 }
 
 /// A tier: 0 is A, the most listened to.
@@ -261,11 +271,13 @@ fn fresh_days(episodes: &[Episode]) -> i64 {
 }
 
 /// The newest episode worth offering: not heard to the end, and still fresh.
-fn next_episode(episodes: &[Episode], today: i64) -> Option<Episode> {
+/// `known_heard` are URIs already found heard another way.
+fn next_episode(episodes: &[Episode], today: i64, known_heard: &[String]) -> Option<Episode> {
     let fresh = fresh_days(episodes);
     episodes
         .iter()
         .filter(|episode| heard(episode) != Heard::Fully)
+        .filter(|episode| !known_heard.contains(&episode.uri))
         .find(|episode| episode.released_day.is_some_and(|day| today - day <= fresh))
         .cloned()
 }
@@ -282,6 +294,8 @@ struct Looked {
     tier: Tier,
     memory: ShowMemory,
     episode: Option<Episode>,
+    /// The show's newest episodes, as its episode list gave them.
+    recent: Vec<Episode>,
     /// Whether the episode the last drive offered from this show was played:
     /// `None` when nothing was offered or it can no longer be checked.
     offer_played: Option<bool>,
@@ -419,9 +433,13 @@ pub fn rotate(
         if show.left_out.is_some() {
             continue;
         }
-        let Some(episode) = show.episode.clone() else {
+        let Some(episode) = confirmed_episode(source, show, today, market)? else {
             continue;
         };
+        if let Some(reason) = too_long(show.tier, &episode, settings) {
+            show.left_out = Some(reason);
+            continue;
+        }
         let length = length_ms(&episode);
         if used_ms + length > budget_ms {
             show.left_out = Some(format!(
@@ -566,7 +584,8 @@ fn look_at(show: Show, mut memory: ShowMemory, recent: &[Episode], today: i64) -
 
     Looked {
         tier: memory.tier.unwrap_or(Tier::MAX),
-        episode: next_episode(recent, today),
+        episode: next_episode(recent, today, &memory.heard),
+        recent: recent.to_vec(),
         offer_played,
         show,
         memory,
@@ -622,14 +641,52 @@ fn settle_tier(show: &mut Looked, settings: &RotationConfig, layout: &Layout, to
         show.left_out = Some(format!("plays every {every} days, last {days} day(s) ago"));
         return;
     }
+    show.left_out = too_long(show.tier, episode, settings);
+}
+
+/// Why `episode` is too long for a show in `tier`, if it is: long episodes
+/// come only from tier A.
+fn too_long(tier: Tier, episode: &Episode, settings: &RotationConfig) -> Option<String> {
     let limit_ms = u64::from(settings.long_episode_minutes) * 60_000;
-    if show.tier != 0 && length_ms(episode) > limit_ms {
-        show.left_out = Some(format!(
+    (tier != 0 && length_ms(episode) > limit_ms).then(|| {
+        format!(
             "\"{}\" is {} min, long for a show outside tier A",
             episode.name,
             minutes(episode.duration_ms)
-        ));
+        )
+    })
+}
+
+/// The show's episode for today, once Spotify confirms it was not heard.
+///
+/// A show's episode list does not always know what was heard: the app can
+/// say "Finished" while the list says otherwise. Reading the episode by
+/// itself gives the app's answer. An episode heard after all is remembered
+/// and the next one is tried, a few times at most. `None`, with the reason
+/// in `left_out`, when nothing unheard is left.
+fn confirmed_episode(
+    source: &mut impl Source,
+    show: &mut Looked,
+    today: i64,
+    market: Option<&str>,
+) -> Result<Option<Episode>> {
+    for _ in 0..CONFIRM_TRIES {
+        let Some(episode) = show.episode.clone() else {
+            break;
+        };
+        let alone = source.episode(&episode.uri, market)?;
+        if heard(&alone) != Heard::Fully {
+            return Ok(Some(episode));
+        }
+        let known = &mut show.memory.heard;
+        known.push(episode.uri.clone());
+        let extra = known.len().saturating_sub(HEARD_KEPT);
+        known.drain(..extra);
+        show.episode = next_episode(&show.recent, today, &show.memory.heard);
     }
+    show.episode = None;
+    show.left_out = Some("its newest episodes are already heard".to_string());
+    Ok(None)
 }
 
 fn length_ms(episode: &Episode) -> u64 {
@@ -769,6 +826,9 @@ mod tests {
         no_login: bool,
         /// A login from before the library permission was asked for.
         no_library: bool,
+        /// Episodes that look unheard in their show's list but are heard
+        /// when read alone.
+        heard_alone: Vec<String>,
     }
 
     impl Fake {
@@ -810,8 +870,17 @@ mod tests {
             !(self.no_library && scope == SCOPE_LIBRARY)
         }
 
-        fn episode(&mut self, _: &str, _: Option<&str>) -> scaletta_core::Result<Episode> {
-            unreachable!("the rotation reads whole shows")
+        fn episode(&mut self, uri: &str, _: Option<&str>) -> scaletta_core::Result<Episode> {
+            self.calls.push(format!("episode {uri}"));
+            let alone = self
+                .all()
+                .flat_map(|(_, episodes)| episodes)
+                .find(|episode| episode.uri == uri)
+                .cloned()
+                .unwrap_or_default();
+            // Read alone, an episode says what the app says.
+            let finished = alone.finished || self.heard_alone.iter().any(|heard| heard == uri);
+            Ok(Episode { finished, ..alone })
         }
 
         fn recently_played(&mut self) -> scaletta_core::Result<Vec<scaletta_core::Play>> {
@@ -1023,6 +1092,40 @@ mod tests {
         let rotation = run(&mut fake, &settings(), None);
         let score = rotation.state.shows["talk"].score.unwrap();
         assert!((score - 1.4 / 9.0).abs() < 1e-9, "{score}");
+    }
+
+    #[test]
+    fn an_episode_heard_in_the_app_is_not_offered_even_when_the_list_says_otherwise() {
+        // A weekly show: the last three episodes are fresh. The list says
+        // none was heard; read one by one, the two newest were.
+        let mut fake = Fake {
+            followed: vec![(show("talk", "", "it"), episodes("talk", 7, 0, 15))],
+            heard_alone: vec!["talk/e0".to_string(), "talk/e1".to_string()],
+            ..Fake::default()
+        };
+        let first = run(&mut fake, &settings(), None);
+        assert_eq!(chosen(&first), ["talk/e2"]);
+        assert_eq!(first.state.shows["talk"].heard, ["talk/e0", "talk/e1"]);
+
+        // The next run remembers them and does not read them again.
+        fake.calls.clear();
+        let mut previous = first.state.clone();
+        previous.shows.get_mut("talk").unwrap().last_included_day = None;
+        let second = run(&mut fake, &settings(), Some(&previous));
+        assert_eq!(chosen(&second), ["talk/e2"]);
+        let read_alone: Vec<&String> = fake
+            .calls
+            .iter()
+            .filter(|call| call.starts_with("episode "))
+            .collect();
+        assert_eq!(read_alone, ["episode talk/e2"]);
+
+        // With every fresh episode heard, the show sits the day out.
+        fake.heard_alone.push("talk/e2".to_string());
+        let third = run(&mut fake, &settings(), Some(&previous));
+        assert!(chosen(&third).is_empty());
+        let report = third.report.join("\n");
+        assert!(report.contains("already heard"), "{report}");
     }
 
     #[test]

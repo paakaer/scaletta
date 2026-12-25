@@ -309,10 +309,10 @@ one episode per show, in the pattern `PMMMM`.
 | `describe` | After each update, write what the playlist holds and when into its description. This replaces the description it had. | `true` |
 | `podcasts`: `show` | A show to take episodes from. | |
 | `podcasts`: `episodes` | How many episodes. | `1` |
-| `podcasts`: `pinned` | Put it at the top, before the pattern starts. | `false` |
+| `podcasts`: `pinned` | Its episodes take the first podcast slots of the pattern, ahead of the other shows. | `false` |
 | `podcasts`: `name` | What to call the show. | looked up |
 | `podcasts`: `mode` | Which episodes to take; see [Choosing episodes](#choosing-episodes). | `newest` |
-| `music.top_tracks` | How many of your most played tracks to choose from; `0` is off. Never fewer than `songs`. | `30` |
+| `music.top_tracks` | How many of your most played tracks to choose from; `0` is off. Never fewer than three times `songs`; when the last four weeks hold too few, the last six months fill in. | `30` |
 | `music.top_tracks_range` | `short`, `medium` or `long`. | `short` |
 | `music.playlists` | Playlists to take songs from. | none |
 | `music.genres` | Genres to discover music from. | none |
@@ -331,7 +331,7 @@ Each show has a `mode`:
 
 | Mode | What you get | Good for |
 |---|---|---|
-| `newest` | The newest episodes. | News |
+| `newest` | The newest episodes, leaving out any you have already heard (with a login). | News |
 | `oldest_unplayed` | The oldest episodes you have not finished, oldest first. | A show you are working through in order |
 | `alternate_if_finished` | The newest episode; once you have finished it, the newest unfinished episode of the first alternate show that has one. | Not hearing the same episode twice |
 
@@ -354,6 +354,11 @@ The last two modes depend on Spotify telling scaletta what you have finished, wh
 needs a login. Without one, the run stops and says so rather than guess. When every
 episode that was checked is finished, `oldest_unplayed` falls back to the newest; when
 a show and all its alternates are finished, that show is left out of this run.
+
+Spotify's list of a show's episodes does not always agree with the app about what you
+finished, so an episode that looks unheard there is checked again on its own before it
+goes in. An episode already in the playlist stays there during a podcast refresh, even
+once you have heard it.
 
 #### Let the podcasts you follow take turns
 
@@ -424,8 +429,12 @@ time: songs from Spotify's list of recently played tracks (it says which playlis
 they were played from), episodes from how far you got in them. Over the last three
 drives you listened to:
 
-- if you reached 90% of the playlist or more, the next one is about 15% longer;
+- if you reached 90% of the playlist or more, the next one is about 15% longer than
+  what you got through;
 - if you stopped before 75%, it shrinks to what you got through, plus 10%.
+
+Each drive counts at the length it had, so one short commute shortens the drive once,
+not on each of the three runs that still look back at it.
 
 This changes `songs` and the rotation's `minutes` together, between half and twice
 what the settings say. Days you do not listen do not count. `--dry-run` shows what it
@@ -459,8 +468,13 @@ No song appears twice. That holds even when Spotify lists one recording as sever
 tracks, on a single and on an album for instance: scaletta compares the recording's
 own code where Spotify gives one, and title and artists otherwise.
 
+The songs also change from day to day: songs from the last three drives are held back
+and come back only when there is not enough else to choose from, those heard longest
+ago first.
+
 In a pattern, `P` is a podcast episode and `M` is a song, and the pattern repeats until
-the items run out. To see how one lays out a playlist, without touching Spotify:
+the items run out. Pinned shows take the first `P` slots, so they do not pile up at the
+top. To see how one lays out a playlist, without touching Spotify:
 
 ```bash
 scaletta dailydrive preview --pattern PMMM --episodes 3 --tracks 9
@@ -830,8 +844,6 @@ Ideas, not promises:
 
 - **Time capsule from the listening history**: the exact top tracks of a calendar
   month, counted from your own record instead of Spotify's rolling four weeks.
-- **No repeats in Daily Drive**: remember the songs used in the last days and skip
-  them.
 - **Several Daily Drive playlists**, each with its own shows, music and pattern.
 - **Local time** in the listening history, instead of UTC.
 - **Backup and restore** of playlists and liked songs.

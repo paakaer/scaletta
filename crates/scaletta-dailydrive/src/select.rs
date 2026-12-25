@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use fastrand::Rng;
 use scaletta_core::Track;
@@ -23,11 +23,18 @@ pub struct Pools {
 ///
 /// The same song never appears twice, even when several sources return it
 /// or Spotify lists it under more than one track.
+///
+/// `recent` holds the songs of the last drives, by URI, each with how
+/// recently it was in one: the higher, the more recent. Within each source,
+/// songs not in `recent` are taken first; recent ones only fill what is
+/// left, the least recent first. Without this the same favourites came back
+/// every day.
 pub fn select_music(
     pools: Pools,
     weights: [u32; 3],
     songs: usize,
     shuffle: bool,
+    recent: &HashMap<String, usize>,
     rng: &mut Rng,
 ) -> Vec<Track> {
     // One shared record of what was seen, so a song a later source offers
@@ -35,10 +42,13 @@ pub fn select_music(
     let mut seen = Seen::default();
     let mut pools =
         [pools.top_tracks, pools.playlists, pools.genres].map(|pool| unique(pool, &mut seen));
-    if shuffle {
-        for pool in &mut pools {
+    for pool in &mut pools {
+        if shuffle {
             rng.shuffle(pool);
         }
+        // `sort_by_key` is stable: songs with the same key keep the order
+        // they had, so fresh songs stay shuffled (or in Spotify's order).
+        pool.sort_by_key(|track| recent.get(&track.uri).copied().unwrap_or(0));
     }
 
     let targets = apportion(songs, weights);
@@ -190,7 +200,14 @@ mod tests {
 
     /// Selection without shuffling, where the outcome is fully predictable.
     fn in_order(pools: Pools, weights: [u32; 3], songs: usize) -> Vec<Track> {
-        select_music(pools, weights, songs, false, &mut Rng::with_seed(1))
+        select_music(
+            pools,
+            weights,
+            songs,
+            false,
+            &HashMap::new(),
+            &mut Rng::with_seed(1),
+        )
     }
 
     #[test]
@@ -316,6 +333,33 @@ mod tests {
     }
 
     #[test]
+    fn songs_from_the_last_drives_wait_their_turn() {
+        // Yesterday had t1 and t2, the day before t3.
+        let recent: HashMap<String, usize> = [("t1", 3), ("t2", 3), ("t3", 2)]
+            .into_iter()
+            .map(|(uri, age)| (uri.to_string(), age))
+            .collect();
+        let pick = |songs: usize, shuffle: bool| {
+            let chosen = select_music(
+                pools(5, 0, 0),
+                [1, 0, 0],
+                songs,
+                shuffle,
+                &recent,
+                &mut Rng::with_seed(7),
+            );
+            let mut found: Vec<String> = chosen.iter().map(|t| t.uri.clone()).collect();
+            found.sort();
+            found
+        };
+        // Enough fresh songs: none of the recent ones.
+        assert_eq!(pick(2, false), ["t4", "t5"]);
+        assert_eq!(pick(2, true), ["t4", "t5"]);
+        // One short: the one heard longest ago fills in.
+        assert_eq!(pick(3, true), ["t3", "t4", "t5"]);
+    }
+
+    #[test]
     fn shuffling_keeps_the_shares_and_changes_the_order() {
         let pick = |seed: u64| {
             select_music(
@@ -323,6 +367,7 @@ mod tests {
                 [35, 35, 30],
                 19,
                 true,
+                &HashMap::new(),
                 &mut Rng::with_seed(seed),
             )
         };

@@ -33,7 +33,7 @@ pub struct PreviewArgs {
     #[arg(long, default_value_t)]
     pattern: MixPattern,
 
-    /// Episodes pinned to the top, before the pattern starts.
+    /// Episodes pinned ahead of the others, in the first podcast slots.
     #[arg(long, default_value_t = 1)]
     pinned: u16,
 
@@ -272,8 +272,8 @@ mod tests {
             preview(&args),
             "Pattern PM: 4 items\n\
              \x20 1. podcast  [Pinned show 1] Latest episode\n\
-             \x20 2. podcast  [Show 1] Latest episode\n\
-             \x20 3. music    Song 1 — Artist\n\
+             \x20 2. music    Song 1 — Artist\n\
+             \x20 3. podcast  [Show 1] Latest episode\n\
              \x20 4. music    Song 2 — Artist\n"
         );
     }
@@ -318,6 +318,7 @@ mod tests {
             uses: vec![],
             length_factor: 1.0,
             length_report: vec!["Last drive: you got to item 2 of 2.".to_string()],
+            recent_songs: vec![],
         };
 
         assert_eq!(
