@@ -38,6 +38,10 @@ pub struct State {
     /// How much longer or shorter than the settings the playlist is made.
     #[serde(default = "one")]
     pub length_factor: f64,
+    /// The songs of the last few full runs, by URI, newest last. Absent in
+    /// files written before it existed.
+    #[serde(default)]
+    pub recent_songs: Vec<Vec<String>>,
 }
 
 fn one() -> f64 {
@@ -56,6 +60,7 @@ impl State {
             item_uris: plan.uris(),
             uses: plan.uses.clone(),
             length_factor: plan.length_factor,
+            recent_songs: plan.recent_songs.clone(),
         }
     }
 
@@ -71,7 +76,17 @@ impl State {
             item_uris: plan.uris(),
             uses: previous.uses.clone(),
             length_factor: previous.length_factor,
+            recent_songs: previous.recent_songs.clone(),
         }
+    }
+
+    /// The songs of the last full runs, newest last. A file from before
+    /// they were kept still knows the songs of the last run.
+    pub fn recent_songs(&self) -> Vec<Vec<String>> {
+        if !self.recent_songs.is_empty() || self.tracks.is_empty() {
+            return self.recent_songs.clone();
+        }
+        vec![self.tracks.iter().map(|track| track.uri.clone()).collect()]
     }
 }
 
@@ -162,6 +177,7 @@ pub(crate) mod tests {
             uses: vec![],
             length_factor: 1.0,
             length_report: vec![],
+            recent_songs: vec![],
         }
     }
 

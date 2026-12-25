@@ -112,8 +112,8 @@ pub struct PodcastConfig {
     #[serde(default = "default_episodes")]
     pub episodes: u8,
 
-    /// Put this show's episodes at the very top, before the pattern starts.
-    /// Meant for a news briefing.
+    /// This show's episodes take the first podcast slots of the pattern,
+    /// ahead of the other shows. Meant for a news briefing.
     #[serde(default)]
     pub pinned: bool,
 

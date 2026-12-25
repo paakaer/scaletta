@@ -1,19 +1,26 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use fastrand::Rng;
 use scaletta_core::{
-    EPISODES_LIMIT_MAX, Episode, Item, SCOPE_RECENTLY_PLAYED, SEARCH_LIMIT_MAX, Show, Track,
-    format_utc, spotify_id,
+    EPISODES_LIMIT_MAX, Episode, Item, SCOPE_RECENTLY_PLAYED, SEARCH_LIMIT_MAX, Show, TimeRange,
+    Track, format_utc, spotify_id,
 };
 
 use crate::config::{DailyDriveConfig, EpisodeMode, PodcastConfig};
 use crate::error::{Error, Result};
 use crate::mix::mix;
-use crate::rotation::{RotationState, rotate};
+use crate::rotation::{Heard, RotationState, heard, rotate};
 use crate::select::{Pools, select_music};
 use crate::source::{Source, newest_episodes};
 use crate::state::State;
 use crate::usage::{DriveUse, adjust, capacity, measure, remember, scaled};
+
+/// How many past drives' songs are held back, so that the songs change
+/// from day to day.
+const SONG_MEMORY: usize = 3;
+/// How many top tracks to choose from, for each song wanted. Choosing 25
+/// songs out of 30 gave nearly the same playlist every day.
+const POOL_PER_SONG: usize = 3;
 
 /// What a run decided to put in the playlist.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +39,9 @@ pub struct Plan {
     pub length_factor: f64,
     /// What was learned from the last drive, and the length that follows.
     pub length_report: Vec<String>,
+    /// The songs of the last few full runs, this one included, by URI,
+    /// newest last. The next run holds them back.
+    pub recent_songs: Vec<Vec<String>>,
 }
 
 impl Plan {
@@ -151,6 +161,7 @@ pub fn plan(
             source,
             &previous.item_uris,
             previous.music_chosen_at,
+            previous.length_factor,
             &playlist_uri,
             market,
         )?;
@@ -188,7 +199,7 @@ pub fn plan(
     }
     let settings = &effective;
 
-    let (pinned, mut episodes) = gather_episodes(source, settings, market, &mut notes)?;
+    let (pinned, mut episodes) = gather_episodes(source, settings, market, &[], &mut notes)?;
 
     let mut rotation = None;
     let mut rotation_report = Vec::new();
@@ -208,14 +219,18 @@ pub fn plan(
         rotation_report = outcome.report;
     }
 
-    let tracks = gather_music(source, settings, market, rng, &mut notes)?;
+    let earlier_songs = previous.map(State::recent_songs).unwrap_or_default();
+    let tracks = gather_music(source, settings, market, &earlier_songs, rng, &mut notes)?;
+    let mut recent_songs = earlier_songs;
+    recent_songs.push(tracks.iter().map(|track| track.uri.clone()).collect());
+    let extra = recent_songs.len().saturating_sub(SONG_MEMORY);
+    recent_songs.drain(..extra);
 
-    let pinned_count = pinned.len();
     let items = mix(pinned, episodes, tracks, &settings.pattern);
     if items.is_empty() {
         return Err(Error::Empty);
     }
-    explain_layout(&items, pinned_count, &mut notes);
+    explain_layout(&items, &mut notes);
     Ok(Plan {
         items,
         notes,
@@ -224,6 +239,7 @@ pub fn plan(
         uses,
         length_factor,
         length_report,
+        recent_songs,
     })
 }
 
@@ -236,16 +252,9 @@ pub(crate) fn missing_permission(scope: &str, consequence: &str) -> String {
     )
 }
 
-/// Says why a playlist may not look like its pattern: several pinned
-/// episodes stand before the pattern starts, and once the songs run out the
-/// remaining episodes follow one another.
-fn explain_layout(items: &[Item], pinned: usize, notes: &mut Vec<String>) {
-    if pinned > 1 {
-        notes.push(format!(
-            "{pinned} shows are pinned, so {pinned} episodes come first, before the pattern \
-             starts. Set `pinned = false` on the ones that need not."
-        ));
-    }
+/// Says why a playlist may not look like its pattern: once the songs run
+/// out, the remaining episodes follow one another.
+fn explain_layout(items: &[Item], notes: &mut Vec<String>) {
     let has_songs = items.iter().any(|item| matches!(item, Item::Track(_)));
     let trailing = items
         .iter()
@@ -300,7 +309,10 @@ pub fn refresh_podcasts(
     previous: &State,
 ) -> Result<Refresh> {
     let mut notes = Vec::new();
-    let (pinned, mut episodes) = gather_episodes(source, settings, market, &mut notes)?;
+    // A newest episode already in the playlist stays, even once heard:
+    // taking it out would rewrite the playlist under someone listening.
+    let (pinned, mut episodes) =
+        gather_episodes(source, settings, market, &previous.episode_uris, &mut notes)?;
     // The rotation's picks stay as the last full run chose them, so the
     // drive does not change its mind halfway through the day.
     if let Some(rotation) = &previous.rotation {
@@ -326,6 +338,7 @@ pub fn refresh_podcasts(
         uses: previous.uses.clone(),
         length_factor: previous.length_factor,
         length_report: Vec::new(),
+        recent_songs: previous.recent_songs(),
     }))
 }
 
@@ -336,6 +349,7 @@ fn gather_episodes(
     source: &mut impl Source,
     settings: &DailyDriveConfig,
     market: Option<&str>,
+    keep: &[String],
     notes: &mut Vec<String>,
 ) -> Result<(Vec<Episode>, Vec<Episode>)> {
     let mut pinned = Vec::new();
@@ -359,7 +373,19 @@ fn gather_episodes(
                 if newest.is_empty() {
                     notes.push(format!("No episodes found for {}.", show.name));
                 }
-                newest
+                // The newest episodes, but not the ones already heard.
+                let mut unheard = Vec::with_capacity(newest.len());
+                for episode in newest {
+                    if !keep.contains(&episode.uri) && was_heard(source, &episode, market)? {
+                        notes.push(format!(
+                            "Left out \"{}\" from {}: you have already heard it.",
+                            episode.name, show.name
+                        ));
+                    } else {
+                        unheard.push(episode);
+                    }
+                }
+                unheard
             }
             EpisodeMode::OldestUnplayed => oldest_unplayed(source, &show, podcast, market, notes)?,
             EpisodeMode::AlternateIfFinished => {
@@ -380,6 +406,20 @@ fn gather_episodes(
         );
     }
     Ok((pinned, episodes))
+}
+
+/// Whether the user has heard `episode` to the end. False when the login
+/// cannot tell.
+///
+/// A show's episode list does not always know what was heard: the app can
+/// say "Finished" while the list says otherwise. So an episode that looks
+/// unheard there is read again by itself, which gives the app's answer.
+fn was_heard(source: &mut impl Source, episode: &Episode, market: Option<&str>) -> Result<bool> {
+    if !source.knows_finished_episodes() {
+        return Ok(false);
+    }
+    Ok(heard(episode) == Heard::Fully
+        || heard(&source.episode(&episode.uri, market)?) == Heard::Fully)
 }
 
 /// The show a setting refers to. A name given in the settings saves the
@@ -481,15 +521,20 @@ fn newest_if_unfinished(
     show: &Show,
     market: Option<&str>,
 ) -> Result<Option<Episode>> {
-    let newest = newest_episodes(source, show, 1, market)?.into_iter().next();
-    Ok(newest.filter(|episode| !episode.finished))
+    match newest_episodes(source, show, 1, market)?.into_iter().next() {
+        Some(episode) if !was_heard(source, &episode, market)? => Ok(Some(episode)),
+        _ => Ok(None),
+    }
 }
 
 /// Fetches songs from every source that has a share and chooses among them.
+/// `earlier` are the songs of the last drives, newest last, which are used
+/// only when there is nothing else.
 fn gather_music(
     source: &mut impl Source,
     settings: &DailyDriveConfig,
     market: Option<&str>,
+    earlier: &[Vec<String>],
     rng: &mut Rng,
     notes: &mut Vec<String>,
 ) -> Result<Vec<Track>> {
@@ -502,10 +547,19 @@ fn gather_music(
     let mut pools = Pools::default();
 
     if top_weight > 0 {
-        // `top_tracks` is how many to choose from, but never fewer than the
-        // songs asked for: a pool of 30 cannot fill a playlist of 50.
-        let pool = music.top_tracks.max(settings.songs);
-        pools.top_tracks = source.top_tracks(music.top_tracks_range, pool)?;
+        // `top_tracks` is how many to choose from, but never fewer than a
+        // few times the songs asked for, so that the choice changes daily.
+        let pool = music
+            .top_tracks
+            .max(settings.songs.saturating_mul(POOL_PER_SONG));
+        let range = music.top_tracks_range;
+        pools.top_tracks = source.top_tracks(range, pool)?;
+        // The last four weeks may hold fewer songs than that. The last six
+        // months make up the rest; repeats are dropped when choosing.
+        if range == TimeRange::Short && pools.top_tracks.len() < pool {
+            let more = source.top_tracks(TimeRange::Medium, pool)?;
+            pools.top_tracks.extend(more);
+        }
     }
     if playlist_weight > 0 {
         for playlist in &music.playlists {
@@ -522,11 +576,19 @@ fn gather_music(
         }
     }
 
+    // How recently each song was in a drive: higher is more recent.
+    let mut recent = HashMap::new();
+    for (age, songs) in earlier.iter().enumerate() {
+        for uri in songs {
+            recent.insert(uri.clone(), age + 1);
+        }
+    }
     let tracks = select_music(
         pools,
         music.weights(),
         settings.songs,
         settings.shuffle,
+        &recent,
         rng,
     );
     if tracks.len() < settings.songs {
@@ -543,7 +605,6 @@ fn gather_music(
 mod tests {
     use super::*;
     use crate::config::tests::{PLAYLIST, SHOW, parse};
-    use scaletta_core::TimeRange;
 
     const OTHER_SHOW: &str = "6z4NLXyHPga1UmSJsPK7G1";
     const THIRD_SHOW: &str = "3IM0lmZxpFAY7CwMuv9H4g";
@@ -580,6 +641,9 @@ mod tests {
         started: Vec<&'static str>,
         /// Permissions the login lacks, such as `user-read-recently-played`.
         lacking: Vec<&'static str>,
+        /// Episodes that look unheard in their show's list but are finished
+        /// when read alone, as Spotify sometimes answers.
+        heard_alone: Vec<String>,
     }
 
     const EPISODES_PER_SHOW: usize = 120;
@@ -828,6 +892,11 @@ mod tests {
             let started = self.started.contains(&uri);
             Ok(Episode {
                 uri: uri.to_string(),
+                finished: self
+                    .finished
+                    .iter()
+                    .chain(&self.heard_alone)
+                    .any(|done| done == uri),
                 duration_ms: 30 * 60 * 1000,
                 resume_position_ms: if started { 10 * 60 * 1000 } else { 0 },
                 ..Episode::default()
@@ -936,12 +1005,12 @@ mod tests {
             uris(&result),
             [
                 "News/e1".to_string(),
-                format!("{looked_up}/e1"),
                 "top1".to_string(),
                 "top2".to_string(),
-                format!("{looked_up}/e2"),
+                format!("{looked_up}/e1"),
                 "top3".to_string(),
                 "top4".to_string(),
+                format!("{looked_up}/e2"),
             ]
         );
         assert_eq!(result.episode_count(), 3);
@@ -1011,7 +1080,8 @@ mod tests {
         assert_eq!(uris(&result), ["top1", "top2", "top3", "list1", "list2"]);
         assert_eq!(
             spotify.calls,
-            ["top long 10".to_string(), format!("playlist {PLAYLIST}")]
+            // Three to choose from for each song wanted, more than the 10 set.
+            ["top long 15".to_string(), format!("playlist {PLAYLIST}")]
         );
     }
 
@@ -1217,9 +1287,13 @@ mod tests {
         let result = run(&mut spotify, &with_alternates()).unwrap();
 
         assert_eq!(uris(&result), ["Talk/e1"]);
+        // The episode is read alone too, to be sure it was not heard.
         assert_eq!(
             spotify.calls,
-            [format!("episodes {SHOW} 6 +0 Some(\"IT\")")]
+            [
+                format!("episodes {SHOW} 6 +0 Some(\"IT\")"),
+                "episode Talk/e1".to_string(),
+            ]
         );
     }
 
@@ -1240,8 +1314,35 @@ mod tests {
                 format!("episodes {OTHER_SHOW} 6 +0 Some(\"IT\")"),
                 format!("show {THIRD_SHOW} Some(\"IT\")"),
                 format!("episodes {THIRD_SHOW} 6 +0 Some(\"IT\")"),
+                format!("episode {third}/e1"),
             ]
         );
+    }
+
+    #[test]
+    fn a_newest_episode_heard_in_the_app_is_left_out() {
+        // The show's list says unheard; read alone, the episode is finished.
+        let mut spotify = FakeSpotify {
+            top_tracks_available: 50,
+            ..listener(&[])
+        };
+        spotify.heard_alone = vec!["News/e1".to_string()];
+        let table = format!(
+            "songs = 2\n[[podcasts]]\nshow = \"{SHOW}\"\nname = \"News\"\npinned = true\n\
+             [[podcasts]]\nshow = \"{OTHER_SHOW}\"\nname = \"Talk\""
+        );
+        let result = run(&mut spotify, &table).unwrap();
+        assert_eq!(result.episode_uris(), ["Talk/e1"]);
+        let notes = result.notes.join("\n");
+        assert!(
+            notes.contains("Left out \"Episode 1\" from News"),
+            "{notes}"
+        );
+
+        // A refresh keeps it while it is still in the playlist.
+        let previous = state_with(&["News/e1", "Talk/e1"]);
+        let outcome = refresh(&mut spotify, &table, &previous).unwrap();
+        assert!(matches!(outcome, Refresh::Unchanged { .. }), "{outcome:?}");
     }
 
     #[test]
@@ -1313,6 +1414,7 @@ mod tests {
             item_uris: Vec::new(),
             uses: Vec::new(),
             length_factor: 1.0,
+            recent_songs: Vec::new(),
         }
     }
 
@@ -1342,7 +1444,7 @@ mod tests {
             "[[podcasts]]\nshow = \"{SHOW}\"\nname = \"A\"\npinned = true\n\
              [[podcasts]]\nshow = \"{OTHER_SHOW}\"\nname = \"B\"\npinned = true\n"
         );
-        // Two pinned, then P M M (songs gone), then the rest back to back.
+        // Pinned A, then M M (songs gone), then the rest back to back.
         let result = run(
             &mut spotify,
             &format!("songs = 2\npattern = \"PMM\"\n{pinned}{shows}"),
@@ -1350,9 +1452,12 @@ mod tests {
         .unwrap();
 
         let notes = result.notes.join("\n");
-        assert!(notes.contains("2 shows are pinned"), "{notes}");
+        assert!(!notes.contains("pinned"), "{notes}");
+        let order: Vec<String> = uris(&result);
+        assert_eq!(order[..4], ["A/e1", "top1", "top2", "B/e1"]);
+        assert_eq!(order.len(), 7);
         assert!(
-            notes.contains("the last 2 episodes play one after another"),
+            notes.contains("the last 4 episodes play one after another"),
             "{notes}"
         );
     }
@@ -1375,7 +1480,7 @@ mod tests {
     }
 
     #[test]
-    fn top_tracks_are_never_fewer_than_the_songs_asked_for() {
+    fn top_tracks_are_chosen_from_a_few_times_the_songs_asked_for() {
         let mut spotify = FakeSpotify {
             top_tracks_available: 100,
             ..FakeSpotify::default()
@@ -1383,8 +1488,41 @@ mod tests {
         let result = run(&mut spotify, "songs = 50").unwrap();
 
         assert_eq!(result.track_count(), 50);
-        assert!(spotify.calls.contains(&"top short 50".to_string()));
+        // The last four weeks have only 100; the last six months add more.
+        assert_eq!(spotify.calls, ["top short 150", "top medium 150"]);
         assert!(result.notes.is_empty(), "{:?}", result.notes);
+    }
+
+    #[test]
+    fn the_songs_change_from_one_drive_to_the_next() {
+        let settings = parse(&format!("playlist = \"{PLAYLIST}\"\nsongs = 20")).unwrap();
+        let mut previous: Option<State> = None;
+        let mut drives: Vec<HashSet<String>> = Vec::new();
+        for day in 0..4 {
+            let mut spotify = FakeSpotify {
+                top_tracks_available: 60,
+                ..FakeSpotify::default()
+            };
+            let result = plan(
+                &mut spotify,
+                &settings,
+                None,
+                &mut Rng::with_seed(day),
+                previous.as_ref(),
+                NOW,
+            )
+            .unwrap();
+            assert_eq!(result.track_count(), 20);
+            assert!(result.recent_songs.len() <= SONG_MEMORY);
+            drives.push(result.tracks().into_iter().map(|t| t.uri).collect());
+            previous = Some(State::after_full_run(&result, NOW));
+        }
+        // 60 songs, 20 a day: three days without a repeat, then the first
+        // day's songs come back.
+        assert!(drives[0].is_disjoint(&drives[1]));
+        assert!(drives[1].is_disjoint(&drives[2]));
+        assert!(drives[0].is_disjoint(&drives[2]));
+        assert_eq!(drives[3], drives[0]);
     }
 
     #[test]
@@ -1469,7 +1607,7 @@ mod tests {
             panic!("expected a new plan, got {outcome:?}");
         };
 
-        assert_eq!(uris(&result), ["News/e1", "Talk/e1", "saved1", "saved2"]);
+        assert_eq!(uris(&result), ["News/e1", "saved1", "Talk/e1", "saved2"]);
         // Only the shows were asked; no music was fetched.
         assert_eq!(
             spotify.calls,
