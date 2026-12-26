@@ -115,7 +115,17 @@ pub fn measure(
 }
 
 /// Adds a measured drive to the ones kept, oldest first.
+///
+/// Drives are kept one per day. A second run on the same day measures the
+/// drive written earlier that day, often before any of it was played; that
+/// "nothing heard" must not replace a drive that was listened to.
 pub fn remember(mut uses: Vec<DriveUse>, new: DriveUse) -> Vec<DriveUse> {
+    let listened_same_day = uses
+        .iter()
+        .any(|kept| kept.day == new.day && kept.was_used());
+    if listened_same_day && !new.was_used() {
+        return uses;
+    }
     uses.retain(|kept| kept.day != new.day);
     uses.push(new);
     let extra = uses.len().saturating_sub(KEPT);
@@ -270,6 +280,16 @@ mod tests {
         assert_eq!(uses.len(), 7);
         assert_eq!(uses[0].day, 3);
         assert_eq!(uses.last().unwrap().reached, 9);
+    }
+
+    #[test]
+    fn an_unheard_rerun_keeps_the_drive_listened_to_that_day() {
+        let uses = remember(Vec::new(), drive(5, 24, 22, 5));
+        let uses = remember(uses, drive(5, 18, 0, 0));
+        assert_eq!(uses, vec![drive(5, 24, 22, 5)]);
+        // One that was listened to does replace it.
+        let uses = remember(uses, drive(5, 18, 10, 1));
+        assert_eq!(uses, vec![drive(5, 18, 10, 1)]);
     }
 
     #[test]
